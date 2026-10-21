@@ -332,15 +332,23 @@ export function useFocusFlowViewModel() {
           if (typeof window !== 'undefined') {
             window.sessionStorage.setItem('focusflow_ct_identified', String(userId));
           }
-          // After OUL completes handshake, send Dashboard Viewed without blockRequest interference
+          // After OUL completes handshake, send Dashboard Viewed and dashboard refresh without blockRequest interference
           setTimeout(() => {
             const dashEvent = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_VIEWED);
             addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Viewed")', dashEvent);
+            const refreshEv1 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH);
+            addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("dashboard refresh")', refreshEv1);
+            const refreshEv2 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH_TITLE);
+            addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Refresh")', refreshEv2);
           }, 600);
         } else {
-          // Already identified: fire Dashboard Viewed directly so campaigns qualify instantly
+          // Already identified: fire Dashboard Viewed and dashboard refresh directly so campaigns qualify instantly
           const dashEvent = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_VIEWED);
           addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Viewed")', dashEvent);
+          const refreshEv1 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH);
+          addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("dashboard refresh")', refreshEv1);
+          const refreshEv2 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH_TITLE);
+          addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Refresh")', refreshEv2);
         }
 
         // Check storage after network delay to log qualification status in Live Inspector
@@ -482,6 +490,10 @@ export function useFocusFlowViewModel() {
     if (nextTab === 'dashboard') {
       const ev = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_VIEWED);
       addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Viewed")', ev);
+      const evRefresh1 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH);
+      addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("dashboard refresh")', evRefresh1);
+      const evRefresh2 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH_TITLE);
+      addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Refresh")', evRefresh2);
     } else if (nextTab === 'progress') {
       const ev = sendCleverTapEvent(CLEVERTAP_EVENTS.PROGRESS_VIEWED);
       addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Progress Viewed")', ev);

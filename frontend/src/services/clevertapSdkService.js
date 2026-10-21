@@ -14,6 +14,8 @@ export const CLEVERTAP_EVENTS = {
   USER_LOGGED_IN: 'User Logged In',
   USER_LOGGED_OUT: 'User Logged Out',
   DASHBOARD_VIEWED: 'Dashboard Viewed',
+  DASHBOARD_REFRESH: 'dashboard refresh',
+  DASHBOARD_REFRESH_TITLE: 'Dashboard Refresh',
   PROGRESS_VIEWED: 'Progress Viewed',
   PROFILE_VIEWED: 'Profile Viewed',
   SETTINGS_UPDATED: 'Settings Updated',
