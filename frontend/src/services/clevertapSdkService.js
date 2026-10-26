@@ -1522,60 +1522,157 @@ export const INBOX_POSITION_MODES = {
 let _inboxMessagesStore = [];
 const _viewedMessageIdsSet = new Set();
 
-// Synchronizes the local message store with data loaded from SQLite or CleverTap
+// Synchronizes the local message store with data from CleverTap Web SDK
 export function setCleverTapInboxMessages(messages = []) {
   _inboxMessagesStore = Array.isArray(messages) ? [...messages] : [];
   return _inboxMessagesStore;
 }
 
+// Helper: Safely parse and extract real messages from CleverTap's localStorage cache (WZRK_INBOX)
+export function extractMessagesFromCleverTapStorage() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const rawInbox = window.localStorage.getItem('WZRK_INBOX');
+    if (!rawInbox) return [];
+    let parsed = null;
+    try {
+      parsed = JSON.parse(decodeURIComponent(rawInbox));
+    } catch {
+      try {
+        parsed = JSON.parse(rawInbox);
+      } catch {
+        return [];
+      }
+    }
+    if (!parsed || typeof parsed !== 'object') return [];
+
+    const extracted = [];
+    Object.values(parsed).forEach((val) => {
+      if (val && typeof val === 'object') {
+        if (val.wzrk_id || val.msg || val.date || val.templateType) {
+          extracted.push(val);
+        } else {
+          // Nested by User GUID: { "user_guid": { "msg_id": { ... } } }
+          Object.values(val).forEach((inner) => {
+            if (inner && typeof inner === 'object' && (inner.wzrk_id || inner.msg || inner.date || inner.templateType)) {
+              extracted.push(inner);
+            }
+          });
+        }
+      }
+    });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Exclude expired campaigns (wzrk_ttl)
+    return extracted.filter((m) => !(m.wzrk_ttl && m.wzrk_ttl > 0 && m.wzrk_ttl < nowSec));
+  } catch (err) {
+    console.warn('[FocusFlow CT] Error parsing WZRK_INBOX from localStorage:', err);
+    return [];
+  }
+}
+
+// Helper: Normalizes raw CleverTap SDK / storage message format into standard UI props
+export function normalizeCleverTapInboxMessage(raw) {
+  if (!raw) return null;
+  const msgFirst = Array.isArray(raw.msg) ? raw.msg[0] : (raw.msg || {});
+  const msgId = raw.id || raw.msgId || raw.wzrk_id || `ct_msg_${Date.now()}`;
+  const title = msgFirst.title || raw.title || raw.msgContent?.title || raw.kv?.title || 'Notification';
+  const description =
+    msgFirst.description ||
+    msgFirst.message ||
+    raw.description ||
+    raw.body ||
+    raw.msgContent?.description ||
+    raw.msgContent?.message ||
+    '';
+  const imageUrl = msgFirst.imageUrl || raw.imageUrl || raw.msgContent?.imageUrl || null;
+  const iconUrl = msgFirst.iconUrl || raw.iconUrl || raw.msgContent?.iconUrl || null;
+  const button = msgFirst.buttons?.[0] || raw.msgContent?.actions?.[0] || null;
+  const actionText = button?.text || raw.actionText || '';
+  const actionUrl = button?.url || button?.onClickUrl || raw.actionUrl || '';
+  const isRead = raw.viewed === 1 || Boolean(raw.isRead);
+  const dateVal = raw.date || (raw.id && raw.id.includes('_') ? Number(raw.id.split('_')[1]) : Date.now());
+
+  return {
+    ...raw,
+    id: msgId,
+    msgId,
+    wzrk_id: raw.wzrk_id || msgId,
+    wzrk_pivot: raw.wzrk_pivot || 'wzrk_default',
+    title,
+    body: description,
+    description,
+    imageUrl,
+    iconUrl,
+    actionText,
+    actionUrl,
+    isRead,
+    viewed: isRead ? 1 : 0,
+    date: dateVal,
+    timestamp: dateVal,
+    tags: raw.tags || []
+  };
+}
+
 // 1. clevertap.getInboxMessageCount() — Get Total Inbox Message Count
 export function getCleverTapInboxMessageCount() {
-  const clevertap = getCleverTapInstance();
-  if (clevertap && typeof clevertap.getInboxMessageCount === 'function' && clevertap.getInboxMessageCount() > 0) {
-    return clevertap.getInboxMessageCount();
-  }
-  return _inboxMessagesStore.length;
+  return getAllCleverTapInboxMessages().length;
 }
 
 // 2. clevertap.getInboxMessageUnreadCount() — Get Inbox Unread Message Count
 export function getCleverTapInboxMessageUnreadCount() {
-  const clevertap = getCleverTapInstance();
-  if (clevertap && typeof clevertap.getInboxMessageUnreadCount === 'function' && clevertap.getInboxMessageUnreadCount() > 0) {
-    return clevertap.getInboxMessageUnreadCount();
-  }
-  return _inboxMessagesStore.filter((m) => !m.isRead).length;
+  return getUnreadCleverTapInboxMessages().length;
 }
 
-// 3. clevertap.getAllInboxMessages() — Get All Inbox Messages
+// 3. clevertap.getAllInboxMessages() — Get All Inbox Messages (Live from CT Web SDK, zero mocks)
 export function getAllCleverTapInboxMessages() {
   const clevertap = getCleverTapInstance();
+  let rawList = [];
+
+  // Try reading directly from CleverTap SDK instance
   if (clevertap && typeof clevertap.getAllInboxMessages === 'function') {
-    const sdkMsgs = clevertap.getAllInboxMessages();
-    if (Array.isArray(sdkMsgs) && sdkMsgs.length > 0) return sdkMsgs;
+    try {
+      const sdkMsgs = clevertap.getAllInboxMessages();
+      if (Array.isArray(sdkMsgs)) {
+        rawList = sdkMsgs;
+      } else if (sdkMsgs && typeof sdkMsgs === 'object') {
+        rawList = Object.values(sdkMsgs);
+      }
+    } catch (e) {
+      console.warn('[FocusFlow CT] clevertap.getAllInboxMessages() error:', e);
+    }
   }
-  return [..._inboxMessagesStore];
+
+  // Fallback to CleverTap's localStorage cache (WZRK_INBOX)
+  if (rawList.length === 0) {
+    rawList = extractMessagesFromCleverTapStorage();
+  }
+
+  // Deduplicate and normalize
+  const map = new Map();
+  rawList.forEach((raw) => {
+    const norm = normalizeCleverTapInboxMessage(raw);
+    if (norm && norm.id) {
+      map.set(norm.id, norm);
+    }
+  });
+
+  const result = Array.from(map.values()).sort((a, b) => (b.date || 0) - (a.date || 0));
+  _inboxMessagesStore = result;
+  return result;
 }
 
 // 4. clevertap.getUnreadInboxMessages() — Get only Unread messages
 export function getUnreadCleverTapInboxMessages() {
-  const clevertap = getCleverTapInstance();
-  if (clevertap && typeof clevertap.getUnreadInboxMessages === 'function') {
-    const sdkMsgs = clevertap.getUnreadInboxMessages();
-    if (Array.isArray(sdkMsgs) && sdkMsgs.length > 0) return sdkMsgs;
-  }
-  return _inboxMessagesStore.filter((m) => !m.isRead);
+  return getAllCleverTapInboxMessages().filter((m) => !m.isRead);
 }
 
 // 5. clevertap.getInboxMessageForId(messageId) — Get message object belonging to given id
 export function getCleverTapInboxMessageForId(messageId) {
   if (!messageId) return null;
   const strId = String(messageId);
-  const clevertap = getCleverTapInstance();
-  if (clevertap && typeof clevertap.getInboxMessageForId === 'function') {
-    const found = clevertap.getInboxMessageForId(strId);
-    if (found) return found;
-  }
-  return _inboxMessagesStore.find((m) => m.msgId === strId || m.id === strId) || null;
+  const all = getAllCleverTapInboxMessages();
+  return all.find((m) => m.id === strId || m.msgId === strId || m.wzrk_id === strId) || null;
 }
 
 // 6. clevertap.deleteInboxMessage(messageId) — Delete message from Inbox
@@ -1590,9 +1687,41 @@ export function deleteCleverTapInboxMessage(messageId) {
       // Continue to local sync
     }
   }
-  const initialLen = _inboxMessagesStore.length;
+  // Sync localStorage WZRK_INBOX directly
+  if (typeof window !== 'undefined') {
+    try {
+      const rawInbox = window.localStorage.getItem('WZRK_INBOX');
+      if (rawInbox) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(decodeURIComponent(rawInbox));
+        } catch {
+          parsed = JSON.parse(rawInbox);
+        }
+        let modified = false;
+        if (parsed && typeof parsed === 'object') {
+          if (parsed[strId]) {
+            delete parsed[strId];
+            modified = true;
+          } else {
+            Object.keys(parsed).forEach((k) => {
+              if (parsed[k] && typeof parsed[k] === 'object' && parsed[k][strId]) {
+                delete parsed[k][strId];
+                modified = true;
+              }
+            });
+          }
+          if (modified) {
+            window.localStorage.setItem('WZRK_INBOX', JSON.stringify(parsed));
+          }
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+  }
   _inboxMessagesStore = _inboxMessagesStore.filter((m) => m.msgId !== strId && m.id !== strId);
-  return _inboxMessagesStore.length < initialLen;
+  return true;
 }
 
 // 7. clevertap.markReadInboxMessage(messageId) — Mark Message as Read
@@ -1607,15 +1736,46 @@ export function markReadCleverTapInboxMessage(messageId) {
       // Continue to local sync
     }
   }
-  let updated = false;
+  // Sync localStorage WZRK_INBOX directly
+  if (typeof window !== 'undefined') {
+    try {
+      const rawInbox = window.localStorage.getItem('WZRK_INBOX');
+      if (rawInbox) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(decodeURIComponent(rawInbox));
+        } catch {
+          parsed = JSON.parse(rawInbox);
+        }
+        let modified = false;
+        if (parsed && typeof parsed === 'object') {
+          if (parsed[strId]) {
+            parsed[strId].viewed = 1;
+            modified = true;
+          } else {
+            Object.keys(parsed).forEach((k) => {
+              if (parsed[k] && typeof parsed[k] === 'object' && parsed[k][strId]) {
+                parsed[k][strId].viewed = 1;
+                modified = true;
+              }
+            });
+          }
+          if (modified) {
+            window.localStorage.setItem('WZRK_INBOX', JSON.stringify(parsed));
+          }
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+  }
   _inboxMessagesStore = _inboxMessagesStore.map((m) => {
     if (m.msgId === strId || m.id === strId) {
-      updated = true;
-      return { ...m, isRead: true };
+      return { ...m, isRead: true, viewed: 1 };
     }
     return m;
   });
-  return updated;
+  return true;
 }
 
 // 8. clevertap.markReadAllInboxMessage() — Mark all messages as read
@@ -1628,7 +1788,39 @@ export function markReadAllCleverTapInboxMessages() {
       // Continue to local sync
     }
   }
-  _inboxMessagesStore = _inboxMessagesStore.map((m) => ({ ...m, isRead: true }));
+  // Sync localStorage WZRK_INBOX directly
+  if (typeof window !== 'undefined') {
+    try {
+      const rawInbox = window.localStorage.getItem('WZRK_INBOX');
+      if (rawInbox) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(decodeURIComponent(rawInbox));
+        } catch {
+          parsed = JSON.parse(rawInbox);
+        }
+        if (parsed && typeof parsed === 'object') {
+          Object.values(parsed).forEach((val) => {
+            if (val && typeof val === 'object') {
+              if ('viewed' in val) {
+                val.viewed = 1;
+              } else {
+                Object.values(val).forEach((inner) => {
+                  if (inner && typeof inner === 'object' && 'viewed' in inner) {
+                    inner.viewed = 1;
+                  }
+                });
+              }
+            }
+          });
+          window.localStorage.setItem('WZRK_INBOX', JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+  }
+  _inboxMessagesStore = _inboxMessagesStore.map((m) => ({ ...m, isRead: true, viewed: 1 }));
   return true;
 }
 

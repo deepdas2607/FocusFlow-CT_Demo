@@ -26,7 +26,9 @@ export default function WebInboxStudioView({
   onDeleteMessage,
   onNotificationClicked,
   apiSuiteResults = null,
-  onRunApiTest
+  onRunApiTest,
+  inboxUiMode = 'custom',
+  onSetUiMode
 }) {
   const [activeTab, setActiveTab] = useState('position'); // 'position' | 'simulate' | 'styling' | 'api'
   const [simTitle, setSimTitle] = useState('⚡ 2x XP Focus Hour Activated');
@@ -84,6 +86,38 @@ export default function WebInboxStudioView({
             <p className="text-slate-300 text-sm mt-1 max-w-3xl">
               Deliver personalized notifications in real time stacked under the Web Inbox window. Test bell trigger operational scenarios, 8 positioning anchors, template image ratios (Icon 1:1, Image 4:3), and custom CSS styling.
             </p>
+
+            {/* Template Engine Mode Selector */}
+            <div className="mt-4 flex items-center gap-3 flex-wrap">
+              <span className="text-xs text-slate-300 font-medium">Rendering Mode:</span>
+              <div className="inline-flex rounded-xl p-1 bg-white/10 backdrop-blur-xs border border-white/15">
+                <button
+                  type="button"
+                  onClick={() => onSetUiMode && onSetUiMode('custom')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    inboxUiMode === 'custom'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Custom Themed UI (Default)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetUiMode && onSetUiMode('native')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    inboxUiMode === 'native'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  CleverTap Prebuilt (&lt;ct-web-inbox&gt;)
+                </button>
+              </div>
+              <span className="text-[11px] text-slate-400">
+                (Auto-switches if a campaign specifies <code className="text-indigo-300 font-mono">ui: prebuilt</code>)
+              </span>
+            </div>
           </div>
 
           {/* Quick Bell Trigger Tester Card */}

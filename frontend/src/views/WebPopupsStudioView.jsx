@@ -18,6 +18,8 @@ export default function WebPopupsStudioView({
   customNotificationMsg,
   popupAnalytics,
   shownCampaignsInSession,
+  useCustomPopupUi = true,
+  onToggleCustomPopupUi = () => {},
   onTriggerPopup,
   onClosePopup,
   onPopupActionClick,
@@ -697,6 +699,24 @@ export default function WebPopupsStudioView({
   });
   // Render custom UI...
 };`}</pre>
+                </div>
+
+                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-slate-900 block">Custom Themed UI Mode</span>
+                    <span className="text-[11px] text-slate-500">
+                      {useCustomPopupUi ? 'Active: Intercepts campaigns into FocusFlow UI' : 'Disabled: Native CleverTap DOM injection'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleCustomPopupUi(!useCustomPopupUi)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      useCustomPopupUi ? 'bg-indigo-600 text-white shadow-xs' : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {useCustomPopupUi ? 'Custom UI: ON' : 'Native SDK: ON'}
+                  </button>
                 </div>
 
                 <button

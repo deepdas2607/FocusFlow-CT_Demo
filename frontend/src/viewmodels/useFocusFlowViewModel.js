@@ -5,7 +5,7 @@
 // Increments, Offline, Debugging).
 // ============================================================================
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   createEmptyUserModel,
   createNewTaskPayload,
@@ -118,6 +118,7 @@ export function useFocusFlowViewModel() {
 
   // Web Pop-ups & Exit Intent state
   const [activePopup, setActivePopup] = useState(null);
+  const [useCustomPopupUi, setUseCustomPopupUi] = useState(true);
   const [dismissSpamControl, setDismissSpamControl] = useState(true);
   const [exitIntentEnabled, setExitIntentEnabled] = useState(false);
   const [shownCampaignsInSession, setShownCampaignsInSession] = useState({});
@@ -165,6 +166,7 @@ export function useFocusFlowViewModel() {
 
   // Web Inbox (<ct-web-inbox>) state
   const [isInboxOpen, setIsInboxOpen] = useState(false);
+  const [inboxUiMode, setInboxUiMode] = useState('custom'); // 'custom' (FocusFlow theme) | 'native' (CT <ct-web-inbox>)
   const [inboxMessages, setInboxMessages] = useState([]);
   const [inboxPosition, setInboxPosition] = useState(INBOX_POSITION_MODES.TOP_RIGHT);
   const [inboxStyles, setInboxStyles] = useState({
@@ -250,29 +252,31 @@ export function useFocusFlowViewModel() {
     try {
       const loadedUser = await fetchUserProfileFromBackend(targetUserId);
       const userId = loadedUser.id;
-      const [loadedDashboard, loadedTasks, loadedSessions, loadedInbox] = await Promise.all([
+      const [loadedDashboard, loadedTasks, loadedSessions] = await Promise.all([
         fetchDashboardFromBackend(userId),
         fetchTasksFromBackend(userId),
-        fetchSessionsFromBackend(userId),
-        fetchInboxMessagesFromBackend(userId).catch(() => ({ messages: [] }))
+        fetchSessionsFromBackend(userId)
       ]);
 
       setUser(loadedUser);
       setDashboard(loadedDashboard);
       setTasks(loadedTasks);
       setSessions(loadedSessions);
-      if (loadedInbox?.messages) {
-        setInboxMessages(loadedInbox.messages);
-        setCleverTapInboxMessages(loadedInbox.messages);
+
+      // Web Inbox: Strictly synchronize real campaigns from CleverTap Web SDK (Zero mocks/fallbacks)
+      try {
+        const liveCtInbox = getAllCleverTapInboxMessages();
+        setInboxMessages(liveCtInbox);
+      } catch (err) {
+        console.warn('[ViewModel] Initial CleverTap inbox sync warning:', err);
       }
 
-      addActivityLog('BACKEND_SQLITE', 'GET /api/dashboard, /api/tasks & /api/inbox/messages', {
+      addActivityLog('BACKEND_SQLITE', 'GET /api/dashboard & /api/tasks', {
         database: 'SQLite (focusflow.db)',
         userId: loadedUser.id,
         email: loadedUser.email,
         tasksCount: loadedTasks.length,
-        sessionsCount: loadedSessions.length,
-        inboxCount: loadedInbox?.messages?.length || 0
+        sessionsCount: loadedSessions.length
       });
 
       return { loadedUser, loadedDashboard };
@@ -535,12 +539,71 @@ export function useFocusFlowViewModel() {
     activePopupRef.current = activePopup;
   }, [activePopup]);
 
-  // Effect: Allow CleverTap SDK to auto-inject native HTML pop-ups (Box, Banner, Interstitial, Exit Intent)
-  // and use a passive MutationObserver to observe and log native SDK injections into the Activity Inspector
-  useEffect(() => {
-    // Ensure no custom callback intercepts or suppresses native CleverTap SDK rendering
-    unregisterCleverTapNotificationCallback();
+  // Handler for custom UI notification rendering via clevertap.notificationCallback
+  const handleCustomNotificationCallback = useCallback((msg) => {
+    console.log('[CleverTap Custom UI] Live campaign received via notificationCallback:', msg);
+    addActivityLog('CLEVERTAP_POPUP', 'Real Campaign received via clevertap.notificationCallback (Custom UI Mode)', msg);
 
+    const content = msg?.msgContent || {};
+    const kv = msg?.kv || content?.kv || {};
+    const actions = content?.actions || [];
+    const primaryAction = actions[0] || {};
+
+    let layout = 'box';
+    if (content?.templateType) {
+      layout = content.templateType;
+    } else if (msg?.display?.layout) {
+      layout = msg.display.layout;
+    } else if (content?.type === 1) {
+      layout = 'banner';
+    } else if (content?.type === 3) {
+      layout = 'interstitial';
+    }
+
+    const campaignId = msg?.wzrk_id || msg?.msgId || `camp_${Date.now()}`;
+    const pivotId = msg?.wzrk_pivot || 'Variant_1';
+    const msgId = msg?.msgId || campaignId;
+
+    const customPopup = {
+      id: 'wizParDiv_' + msgId,
+      type: layout,
+      campaignId,
+      pivotId,
+      msgId,
+      title: content.title || msg.title || kv.title || 'Personalized FocusFlow Notice',
+      description: content.description || msg.description || kv.description || kv.message || '',
+      mediaUrl: content.imageUrl || kv.mediaUrl || kv.imageUrl || '',
+      c2aText: primaryAction.text || kv.c2aText || kv.button_text || 'Learn More',
+      c2aUrl: primaryAction.url || kv.c2aUrl || kv.url || '',
+      secondaryText: 'Close',
+      kv,
+      isCustomUiTheme: true,
+      rawPayload: msg
+    };
+
+    setActivePopup(customPopup);
+
+    // Report Viewed to CleverTap
+    renderCleverTapNotificationViewed({ msgId, pivotId });
+    addActivityLog('CLEVERTAP_POPUP', `clevertap.renderNotificationViewed [${layout} Custom UI]`, { msgId, pivotId });
+  }, []);
+
+  // Effect: When useCustomPopupUi is true, register clevertap.notificationCallback to render custom themed pop-ups;
+  // otherwise unregister to let native CleverTap SDK HTML injection take over.
+  useEffect(() => {
+    if (useCustomPopupUi) {
+      registerCleverTapNotificationCallback(handleCustomNotificationCallback);
+      addActivityLog('CLEVERTAP_POPUP', 'clevertap.notificationCallback Registered (FocusFlow Custom Themed UI)', {
+        theme: 'FocusFlow Indigo/Slate',
+        mode: 'clevertap.notificationCallback'
+      });
+    } else {
+      unregisterCleverTapNotificationCallback();
+    }
+  }, [useCustomPopupUi, handleCustomNotificationCallback]);
+
+  // Effect: Passive observer for native CleverTap DOM nodes if native rendering is active
+  useEffect(() => {
     if (typeof window === 'undefined' || !window.document) return;
 
     // Listen for official CleverTap SDK campaign rendered event
@@ -731,6 +794,20 @@ export function useFocusFlowViewModel() {
 
     setPopupAnalytics((prev) => ({ ...prev, clickedCount: prev.clickedCount + 1 }));
     showStatusToast(`Recorded Pop-up Click: ${payload.msgId}`);
+
+    // If a CTA URL exists, navigate to it
+    const targetUrl = activePopup?.c2aUrl || activePopup?.kv?.c2aUrl || activePopup?.kv?.url;
+    if (targetUrl) {
+      try {
+        if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+          window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        } else {
+          window.location.href = targetUrl;
+        }
+      } catch (err) {
+        console.warn('[ViewModel] CTA navigation error:', err);
+      }
+    }
   }
 
   function handleToggleDismissSpamControl(newVal) {
@@ -1051,11 +1128,88 @@ export function useFocusFlowViewModel() {
     }
   }
 
-  // Helper to recompute inbox position style relative to #ct-inbox-bell-trigger
+  // When inboxUiMode is 'custom', dismiss and hide the native <ct-web-inbox> web component so it doesn't overlap
+  const hasPrebuiltCampaign = useMemo(() => {
+    return inboxMessages.some(
+      (m) =>
+        m.kv?.ui === 'prebuilt' ||
+        m.kv?.template === 'prebuilt' ||
+        m.kv?.render === 'prebuilt' ||
+        m.kv?.inboxMode === 'prebuilt' ||
+        m.wzrk_template === 'prebuilt'
+    );
+  }, [inboxMessages]);
+
+  const effectiveInboxUiMode = useMemo(() => {
+    if (inboxUiMode === 'native') return 'native';
+    if (hasPrebuiltCampaign) return 'native';
+    return 'custom';
+  }, [inboxUiMode, hasPrebuiltCampaign]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    document.body.dataset.inboxMode = effectiveInboxUiMode;
+
+    const hideOrShow = () => {
+      const ctInboxEl = document.querySelector('ct-web-inbox');
+      const unviewedBadge = document.getElementById('unviewedBadge');
+      if (effectiveInboxUiMode === 'custom') {
+        if (ctInboxEl) {
+          ctInboxEl.setAttribute('data-hidden', 'true');
+          ctInboxEl.style.setProperty('display', 'none', 'important');
+          ctInboxEl.style.setProperty('visibility', 'hidden', 'important');
+          ctInboxEl.style.setProperty('pointer-events', 'none', 'important');
+          const ct = getCleverTapInstance();
+          if (ct && typeof ct.dismissInbox === 'function') {
+            try { ct.dismissInbox(); } catch {}
+          }
+        }
+        if (unviewedBadge) {
+          unviewedBadge.style.setProperty('display', 'none', 'important');
+        }
+      } else {
+        if (ctInboxEl) {
+          ctInboxEl.removeAttribute('data-hidden');
+          ctInboxEl.style.removeProperty('display');
+          ctInboxEl.style.removeProperty('visibility');
+          ctInboxEl.style.removeProperty('pointer-events');
+        }
+        if (unviewedBadge) {
+          unviewedBadge.style.removeProperty('display');
+        }
+      }
+    };
+
+    hideOrShow();
+    const observer = new MutationObserver(hideOrShow);
+    observer.observe(document.body, { childList: true, subtree: false });
+
+    // Live sync inbox messages when CleverTap writes to WZRK_INBOX in localStorage
+    const handleStorageChange = (e) => {
+      if (!e.key || e.key === 'WZRK_INBOX') {
+        const liveMsgs = getAllCleverTapInboxMessages();
+        setInboxMessages(liveMsgs);
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('focus', () => {
+      setInboxMessages(getAllCleverTapInboxMessages());
+    });
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, [effectiveInboxUiMode, isInboxOpen]);
+
+  // Helper to recompute inbox position style relative to bell trigger
   const computeInboxPosition = useCallback(
     (posMode = inboxPosition, styles = inboxStyles) => {
       if (typeof window === 'undefined') return {};
-      const bellEl = window.document.getElementById('ct-inbox-bell-trigger');
+      const bellEl =
+        window.document.getElementById('focusflow-inbox-bell') ||
+        window.document.getElementById('ct-inbox-bell-trigger') ||
+        window.document.getElementById('ct-inbox-bell-trigger-studio');
       if (!bellEl) return {};
       const rect = bellEl.getBoundingClientRect();
       return calculateWebInboxPosition(rect, posMode, {
@@ -1070,11 +1224,17 @@ export function useFocusFlowViewModel() {
   function handleToggleInbox() {
     const nextState = !isInboxOpen;
     if (nextState) {
+      try {
+        const liveCtMsgs = getAllCleverTapInboxMessages();
+        setInboxMessages(liveCtMsgs);
+      } catch (e) {
+        console.warn('[ViewModel] Syncing CleverTap inbox messages:', e);
+      }
       const posStyle = computeInboxPosition(inboxPosition, inboxStyles);
       setInboxPositionStyle(posStyle);
     }
     setIsInboxOpen(nextState);
-    addActivityLog('CLEVERTAP_INBOX', `Web Inbox ${nextState ? 'OPENED' : 'CLOSED'}`, {
+    addActivityLog('CLEVERTAP_INBOX', `Web Inbox ${nextState ? 'OPENED' : 'CLOSED'} (Custom Themed UI)`, {
       isOpen: nextState,
       inboxPosition,
       unreadCount: inboxMessages.filter((m) => !m.isRead).length
@@ -1181,6 +1341,20 @@ export function useFocusFlowViewModel() {
     markInboxMessageReadOnBackend(messageData.msgId || messageData.id, user.id).catch(() => {});
     addActivityLog('CLEVERTAP_INBOX', 'clevertap.renderNotificationClicked() [Inbox Message]', result);
     showStatusToast(`Notification Clicked tracked for "${messageData.title}"`);
+
+    // Navigate to actionUrl if present
+    const actionUrl = messageData.actionUrl || messageData.msgContent?.actions?.[0]?.url;
+    if (actionUrl) {
+      try {
+        if (actionUrl.startsWith('http://') || actionUrl.startsWith('https://')) {
+          window.open(actionUrl, '_blank', 'noopener,noreferrer');
+        } else {
+          setActiveTab(actionUrl.replace('/', '') || 'dashboard');
+        }
+      } catch (err) {
+        console.warn('[ViewModel] Action URL navigation error:', err);
+      }
+    }
   }
 
   // Simulates an incoming Web Inbox notification
@@ -1794,6 +1968,8 @@ export function useFocusFlowViewModel() {
     shownCampaignsInSession,
     handleTriggerPopup,
     handleCloseActivePopup,
+    useCustomPopupUi,
+    setUseCustomPopupUi,
     handlePopupActionClicked,
     handleToggleDismissSpamControl,
     handleToggleExitIntent,
@@ -1835,6 +2011,10 @@ export function useFocusFlowViewModel() {
 
     // Web Inbox (<ct-web-inbox>) state & handlers
     isInboxOpen,
+    inboxUiMode,
+    setInboxUiMode,
+    effectiveInboxUiMode,
+    hasPrebuiltCampaign,
     inboxMessages,
     inboxUnreadCount: inboxMessages.filter((m) => !m.isRead).length,
     inboxPosition,

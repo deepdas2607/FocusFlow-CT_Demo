@@ -23,6 +23,7 @@ import WebPopupsOverlayView from '../views/WebPopupsOverlayView';
 import WebPushStudioView from '../views/WebPushStudioView';
 import WebNativeDisplayStudioView from '../views/WebNativeDisplayStudioView';
 import WebInboxStudioView from '../views/WebInboxStudioView';
+import WebInboxCustomOverlayView from '../views/WebInboxCustomOverlayView';
 
 export default function FocusFlowAppPage() {
   const vm = useFocusFlowViewModel();
@@ -71,16 +72,28 @@ export default function FocusFlowAppPage() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Official CleverTap Web Inbox Bell: Element ID #ct-inbox-bell-trigger */}
+            {/* Web Inbox Bell: Uses ct-inbox-bell-trigger only in CT Prebuilt mode to prevent widget collision */}
             <button
-              id="ct-inbox-bell-trigger"
+              id={vm.effectiveInboxUiMode === 'native' ? 'ct-inbox-bell-trigger' : 'focusflow-inbox-bell'}
               type="button"
+              onClick={(e) => {
+                if (vm.effectiveInboxUiMode === 'custom') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  vm.handleToggleInbox();
+                }
+              }}
               className="relative p-2.5 rounded-xl border border-slate-200 hover:border-slate-300 bg-white text-slate-600 hover:text-slate-900 transition-all cursor-pointer shadow-2xs"
-              title="CleverTap Web Inbox Notifications"
+              title={vm.effectiveInboxUiMode === 'custom' ? 'FocusFlow Custom Web Inbox' : 'CleverTap Prebuilt Web Inbox'}
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
               </svg>
+              {vm.inboxUnreadCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-rose-500 text-white font-mono text-[10px] font-bold flex items-center justify-center animate-pulse">
+                  {vm.inboxUnreadCount}
+                </span>
+              )}
             </button>
 
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
@@ -190,6 +203,8 @@ export default function FocusFlowAppPage() {
               customNotificationMsg={vm.customNotificationMsg}
               popupAnalytics={vm.popupAnalytics}
               shownCampaignsInSession={vm.shownCampaignsInSession}
+              useCustomPopupUi={vm.useCustomPopupUi}
+              onToggleCustomPopupUi={vm.setUseCustomPopupUi}
               onTriggerPopup={vm.handleTriggerPopup}
               onClosePopup={vm.handleCloseActivePopup}
               onPopupActionClick={vm.handlePopupActionClicked}
@@ -255,10 +270,29 @@ export default function FocusFlowAppPage() {
               onNotificationClicked={vm.handleInboxNotificationClicked}
               apiSuiteResults={vm.inboxApiTestResult}
               onRunApiTest={vm.handleRunInboxApiTest}
+              inboxUiMode={vm.effectiveInboxUiMode}
+              onSetUiMode={vm.setInboxUiMode}
             />
           )}
         </main>
       </div>
+
+      {/* 2. Web Inbox Custom Themed Drawer / Overlay (renders when Custom UI is active) */}
+      {vm.effectiveInboxUiMode === 'custom' && (
+        <WebInboxCustomOverlayView
+          isOpen={vm.isInboxOpen}
+          onClose={vm.handleCloseInbox}
+          messages={vm.inboxMessages}
+          unreadCount={vm.inboxUnreadCount}
+          uiMode={vm.effectiveInboxUiMode}
+          onSetUiMode={vm.setInboxUiMode}
+          onMarkRead={vm.handleMarkInboxMessageRead}
+          onMarkAllRead={vm.handleMarkAllInboxMessagesRead}
+          onDeleteMessage={vm.handleDeleteInboxMessage}
+          onActionClick={vm.handleInboxNotificationClicked}
+          onMessageViewed={vm.handleInboxNotificationViewed}
+        />
+      )}
 
       {/* Pop-up Overlay Renderer (Box, Banner, Interstitial, Image Only, PIP, Custom HTML) */}
       <WebPopupsOverlayView

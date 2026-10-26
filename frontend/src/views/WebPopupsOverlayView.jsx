@@ -45,11 +45,21 @@ export default function WebPopupsOverlayView({
           </button>
 
           <div className="flex items-center gap-2 mb-3">
-            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700">
-              CleverTap Box Pop-up
+            <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+              popup.isCustomUiTheme ? 'bg-purple-100 text-purple-700' : 'bg-indigo-50 text-indigo-700'
+            }`}>
+              {popup.isCustomUiTheme ? '✨ Custom Themed Pop-up' : 'CleverTap Box Pop-up'}
             </span>
-            <code className="text-[10px] text-slate-400">#wizParDiv0</code>
+            <code className="text-[10px] text-slate-400">
+              {popup.isCustomUiTheme ? 'clevertap.notificationCallback' : '#wizParDiv0'}
+            </code>
           </div>
+
+          {popup.mediaUrl && (
+            <div className="mb-4 rounded-xl overflow-hidden max-h-48 bg-slate-100 border border-slate-200">
+              <img src={popup.mediaUrl} alt={popup.title} className="w-full h-full object-cover" />
+            </div>
+          )}
 
           <h3 className="text-lg font-bold text-slate-900 leading-snug mb-2">
             {popup.title}

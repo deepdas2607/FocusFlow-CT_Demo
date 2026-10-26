@@ -26,3 +26,26 @@ body {
   @apply bg-gray-400;
 }
 
+/* Web Inbox: Suppress prebuilt CleverTap <ct-web-inbox> web component and its badge in Custom Mode */
+body[data-inbox-mode="custom"] ct-web-inbox,
+body:not([data-inbox-mode="native"]) ct-web-inbox,
+body[data-inbox-mode="custom"] #unviewedBadge,
+body:not([data-inbox-mode="native"]) #unviewedBadge,
+ct-web-inbox[data-hidden="true"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  position: absolute !important;
+  top: -9999px !important;
+  left: -9999px !important;
+}
+
+/* When in Native Mode (or dashboard requests Prebuilt template), allow <ct-web-inbox> to render */
+body[data-inbox-mode="native"] ct-web-inbox:not([data-hidden="true"]) {
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+

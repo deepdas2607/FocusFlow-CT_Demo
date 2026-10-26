@@ -72,41 +72,9 @@ const SEED_INBOX_MESSAGES = [
 ];
 
 // Helper: Seed initial messages for a user if table is empty
+// Seed messages removed: Strictly show real campaigns from CleverTap Web SDK (Zero mocks/fallbacks)
 function ensureSeedMessagesForUser(userId) {
-  try {
-    const existing = db.prepare('SELECT COUNT(*) as count FROM inbox_messages WHERE userId = ?').get(userId);
-    if (!existing || existing.count === 0) {
-      const now = new Date().toISOString();
-      const insertStmt = db.prepare(`
-        INSERT INTO inbox_messages (
-          id, userId, msgId, title, body, template, iconUrl, imageUrl, actionUrl, actionText, isRead, isViewed, wzrk_pivot, tags, createdAt
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      SEED_INBOX_MESSAGES.forEach((item, index) => {
-        const id = `inbox_${userId}_${index + 1}_${Date.now()}`;
-        insertStmt.run(
-          id,
-          userId,
-          item.msgId,
-          item.title,
-          item.body,
-          item.template,
-          item.iconUrl,
-          item.imageUrl,
-          item.actionUrl,
-          item.actionText,
-          item.isRead,
-          item.isViewed,
-          item.wzrk_pivot,
-          item.tags,
-          now
-        );
-      });
-    }
-  } catch (err) {
-    console.warn('[WebInbox] Seed error:', err);
-  }
+  // Intentionally empty — zero synthetic/mock seeds
 }
 
 // 1. GET /api/inbox/messages?userId=...
