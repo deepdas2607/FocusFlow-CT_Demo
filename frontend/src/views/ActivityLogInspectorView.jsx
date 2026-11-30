@@ -13,6 +13,8 @@ const CATEGORY_TABS = [
   { id: 'CLEVERTAP_POPUP', label: 'Web Pop-ups', badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
   { id: 'CLEVERTAP_NATIVE', label: 'Native Display', badgeColor: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
   { id: 'CLEVERTAP_INBOX', label: 'Web Inbox', badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+  { id: 'CLEVERTAP_WEBHOOK', label: 'Webhooks', badgeColor: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
+  { id: 'CLEVERTAP_PE', label: 'Product Exp.', badgeColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
   { id: 'BACKEND_SQLITE', label: 'SQLite DB', badgeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/40' }
 ];
 
@@ -63,6 +65,10 @@ export default function ActivityLogInspectorView({
         return { label: 'Native Display', className: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
       case 'CLEVERTAP_INBOX':
         return { label: 'Web Inbox', className: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' };
+      case 'CLEVERTAP_WEBHOOK':
+        return { label: 'CleverTap Webhook', className: 'bg-rose-500/20 text-rose-300 border-rose-500/40' };
+      case 'CLEVERTAP_PE':
+        return { label: 'Product Experiences', className: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' };
       case 'BACKEND_SQLITE':
         return { label: 'SQLite API', className: 'bg-teal-500/20 text-teal-300 border-teal-500/40' };
       default:

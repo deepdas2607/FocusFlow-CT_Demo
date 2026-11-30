@@ -41,6 +41,16 @@ const {
   handleDeleteInboxMessage,
   handleSimulateIncomingInboxMessage
 } = require('../controllers/webInboxController');
+const {
+  handleReceiveCleverTapWebhook,
+  handleGetCleverTapWebhooks,
+  handleClearCleverTapWebhooks,
+  handleSimulateCleverTapWebhook
+} = require('../controllers/webhookController');
+const {
+  handleGetLinkedRecommendations,
+  handlePostLinkedRecommendations
+} = require('../controllers/linkedContentController');
 
 const router = express.Router();
 
@@ -80,5 +90,16 @@ router.patch('/inbox/messages/read-all', handleMarkAllMessagesRead);
 router.patch('/inbox/messages/:msgId/read', handleMarkMessageRead);
 router.delete('/inbox/messages/:msgId', handleDeleteInboxMessage);
 router.post('/inbox/simulate', handleSimulateIncomingInboxMessage);
+
+// --- CLEVERTAP WEBHOOK ROUTES ---
+router.post('/webhook/clevertap', handleReceiveCleverTapWebhook);
+router.get('/webhook/clevertap', handleReceiveCleverTapWebhook); // Support GET method if configured in template
+router.get('/webhook/clevertap/logs', handleGetCleverTapWebhooks);
+router.delete('/webhook/clevertap/logs', handleClearCleverTapWebhooks);
+router.post('/webhook/clevertap/simulate', handleSimulateCleverTapWebhook);
+
+// --- CLEVERTAP LINKED CONTENT (SEND-TIME PERSONALIZATION) ---
+router.get('/linked-content/recommendations', handleGetLinkedRecommendations);
+router.post('/linked-content/recommendations', handlePostLinkedRecommendations);
 
 module.exports = router;

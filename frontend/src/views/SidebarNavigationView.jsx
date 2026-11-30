@@ -18,7 +18,10 @@ export default function SidebarNavigationView({
   isProUser,
   onOpenProModal,
   onSignOut,
-  inboxUnreadCount = 0
+  inboxUnreadCount = 0,
+  webhookCount = 0,
+  peOverriddenCount = 0,
+  showProUpgradeCard = true
 }) {
   // Formats remaining timer seconds into MM:SS for the sidebar badge
   function formatShortTime(totalSeconds) {
@@ -116,6 +119,28 @@ export default function SidebarNavigationView({
           <path strokeLinecap="round" strokeLinejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
         </svg>
       )
+    },
+    {
+      id: 'webhooks',
+      label: 'Webhooks',
+      badge: webhookCount > 0 ? `${webhookCount}` : null,
+      badgeClass: 'bg-rose-500 text-white',
+      icon: (
+        <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        </svg>
+      )
+    },
+    {
+      id: 'product_experiences',
+      label: 'Product Experiences',
+      badge: peOverriddenCount > 0 ? `${peOverriddenCount}` : null,
+      badgeClass: 'bg-teal-600 text-white',
+      icon: (
+        <svg className="w-5 h-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+      )
     }
   ];
 
@@ -211,27 +236,29 @@ export default function SidebarNavigationView({
 
       {/* Bottom Utility Controls & User Account Card */}
       <div className="p-4 border-t border-slate-200 space-y-3 bg-slate-50/50">
-        {/* Pro Membership Banner / Upgrade Trigger */}
-        <div
-          onClick={onOpenProModal}
-          className={`p-3 rounded-2xl border transition-all cursor-pointer ${
-            isProUser
-              ? 'bg-gradient-to-r from-amber-50 to-orange-50 border-amber-200 text-amber-900'
-              : 'bg-gradient-to-r from-indigo-50 to-purple-50 border-indigo-200 hover:border-indigo-300'
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold flex items-center gap-1.5">
-              <span>⭐</span> {isProUser ? 'Pro Member' : 'FocusFlow Pro'}
-            </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-indigo-700">
-              {isProUser ? 'ACTIVE' : 'Upgrade'}
-            </span>
+        {/* Pro Membership Banner / Upgrade Trigger (controlled by Remote Config show_pro_upgrade_card) */}
+        {showProUpgradeCard && (
+          <div
+            onClick={onOpenProModal}
+            className={`p-3 rounded-2xl border transition-all cursor-pointer ${
+              isProUser
+                ? 'bg-gradient-to-r from-amber-50 to-orange-50 border-amber-200 text-amber-900'
+                : 'bg-gradient-to-r from-indigo-50 to-purple-50 border-indigo-200 hover:border-indigo-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold flex items-center gap-1.5">
+                <span>⭐</span> {isProUser ? 'Pro Member' : 'FocusFlow Pro'}
+              </span>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-indigo-700">
+                {isProUser ? 'ACTIVE' : 'Upgrade'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+              {isProUser ? 'All Pro focus perks unlocked' : 'Fires CleverTap "Charged" purchase event'}
+            </p>
           </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-            {isProUser ? 'All Pro focus perks unlocked' : 'Fires CleverTap "Charged" purchase event'}
-          </p>
-        </div>
+        )}
 
         {/* CleverTap SDK Connection Status Pill */}
         <div className="px-3 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between text-[11px]">

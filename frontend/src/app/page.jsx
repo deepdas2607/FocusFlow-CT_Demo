@@ -24,6 +24,8 @@ import WebPushStudioView from '../views/WebPushStudioView';
 import WebNativeDisplayStudioView from '../views/WebNativeDisplayStudioView';
 import WebInboxStudioView from '../views/WebInboxStudioView';
 import WebInboxCustomOverlayView from '../views/WebInboxCustomOverlayView';
+import WebhooksStudioView from '../views/WebhooksStudioView';
+import ProductExperiencesStudioView from '../views/ProductExperiencesStudioView';
 
 export default function FocusFlowAppPage() {
   const vm = useFocusFlowViewModel();
@@ -57,6 +59,9 @@ export default function FocusFlowAppPage() {
         onOpenProModal={() => vm.setIsProModalOpen(true)}
         onSignOut={vm.handleSignOut}
         inboxUnreadCount={vm.inboxUnreadCount}
+        webhookCount={vm.webhookLogs.length}
+        peOverriddenCount={(vm.peSnapshot?.variables || []).filter((v) => v.isOverridden).length}
+        showProUpgradeCard={Boolean(vm.peSnapshot?.values?.show_pro_upgrade_card ?? true)}
       />
 
       {/* 2. Main Content Area */}
@@ -67,7 +72,15 @@ export default function FocusFlowAppPage() {
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 font-mono">FocusFlow</span>
             <span className="text-slate-300">/</span>
             <span className="text-sm font-bold text-slate-800 capitalize">
-              {vm.activeTab === 'native' ? 'Web Native Display' : vm.activeTab === 'inbox' ? 'Web Inbox' : vm.activeTab}
+              {vm.activeTab === 'native'
+                ? 'Web Native Display'
+                : vm.activeTab === 'inbox'
+                  ? 'Web Inbox'
+                  : vm.activeTab === 'webhooks'
+                    ? 'CleverTap Webhooks'
+                    : vm.activeTab === 'product_experiences'
+                      ? 'Product Experiences'
+                      : vm.activeTab}
             </span>
           </div>
 
@@ -102,6 +115,25 @@ export default function FocusFlowAppPage() {
             </div>
           </div>
         </header>
+        {/* Global Remote Config Announcement Bar (controlled by show_promo_announcement + promo_announcement_text) */}
+        {Boolean(vm.peSnapshot?.values?.show_promo_announcement) && (
+          <div className="bg-teal-600 text-white px-6 py-2.5 text-xs font-semibold flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-mono uppercase shrink-0">
+                Remote Config
+              </span>
+              <span className="truncate">{vm.peSnapshot?.values?.promo_announcement_text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => vm.setActiveTab('product_experiences')}
+              className="text-[11px] underline text-white/90 hover:text-white shrink-0 cursor-pointer"
+            >
+              Inspect PE
+            </button>
+          </div>
+        )}
+
         {/* Top Status / Feedback Bar */}
         {(vm.statusMessage || vm.errorMessage) && (
           <div className="px-6 pt-4">
@@ -137,6 +169,8 @@ export default function FocusFlowAppPage() {
               onNativeActionClick={vm.handleNativeElementActionClicked}
               activeNativeTopic={vm.activeNativeTopic}
               onResetNativeFallback={vm.handleResetNativeFallback}
+              peSnapshot={vm.peSnapshot}
+              onFetchPeVariables={vm.handleFetchPeVariables}
             />
           )}
 
@@ -272,6 +306,32 @@ export default function FocusFlowAppPage() {
               onRunApiTest={vm.handleRunInboxApiTest}
               inboxUiMode={vm.effectiveInboxUiMode}
               onSetUiMode={vm.setInboxUiMode}
+            />
+          )}
+
+          {vm.activeTab === 'webhooks' && (
+            <WebhooksStudioView
+              webhookLogs={vm.webhookLogs}
+              onSimulateWebhook={vm.handleSimulateWebhook}
+              onClearWebhooks={vm.handleClearWebhooks}
+              onRefreshWebhooks={vm.handleRefreshWebhooks}
+              showToast={vm.showStatusToast}
+            />
+          )}
+
+          {vm.activeTab === 'product_experiences' && (
+            <ProductExperiencesStudioView
+              user={vm.user}
+              clevertapConfig={vm.clevertapConfig}
+              peSnapshot={vm.peSnapshot}
+              peLastFetchedAt={vm.peLastFetchedAt}
+              peIsSyncing={vm.peIsSyncing}
+              peIsFetching={vm.peIsFetching}
+              peSyncResult={vm.peSyncResult}
+              peCallbackEvents={vm.peCallbackEvents}
+              onSyncVariables={vm.handleSyncPeVariables}
+              onFetchVariables={vm.handleFetchPeVariables}
+              onNavigateTab={vm.setActiveTab}
             />
           )}
         </main>

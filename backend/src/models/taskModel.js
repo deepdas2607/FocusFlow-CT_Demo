@@ -104,7 +104,7 @@ function ensureDemoTasksExist() {
   if (countRow.count === 0) {
     createTask({
       userId: 'usr_elena_vance',
-      title: 'Initialize CleverTap Web SDK (Account 587-878-Z97Z, EU)',
+      title: 'Initialize CleverTap Web SDK (Account K57-R8W-597Z, Global/EU)',
       description: 'Configure clevertap.init() and verify network dispatch to CleverTap EU endpoint.',
       category: 'Work',
       priority: 'High',

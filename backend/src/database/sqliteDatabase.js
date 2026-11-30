@@ -91,6 +91,17 @@ function initializeDatabaseTables() {
       createdAt TEXT NOT NULL,
       FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
     );
+
+    -- 6. CLEVERTAP WEBHOOKS TABLE: Stores incoming CleverTap webhook events and test handshakes
+    CREATE TABLE IF NOT EXISTS clevertap_webhooks (
+      id TEXT PRIMARY KEY,
+      targetId TEXT DEFAULT '',
+      isTest INTEGER DEFAULT 0,
+      method TEXT DEFAULT 'POST',
+      payload TEXT NOT NULL,
+      headers TEXT DEFAULT '',
+      receivedAt TEXT NOT NULL
+    );
   `);
 }
 

@@ -37,7 +37,10 @@ import {
   markInboxMessageReadOnBackend,
   markAllInboxMessagesReadOnBackend,
   deleteInboxMessageOnBackend,
-  simulateIncomingInboxNotificationOnBackend
+  simulateIncomingInboxNotificationOnBackend,
+  fetchCleverTapWebhooksFromBackend,
+  clearCleverTapWebhooksOnBackend,
+  simulateCleverTapWebhookOnBackend
 } from '../services/backendApiService';
 import {
   CLEVERTAP_EVENTS,
@@ -102,7 +105,13 @@ import {
   markReadAllCleverTapInboxMessages,
   renderCleverTapInboxNotificationViewed,
   renderCleverTapInboxNotificationClicked,
-  calculateWebInboxPosition
+  calculateWebInboxPosition,
+  PE_VARIABLE_DEFINITIONS,
+  defineCleverTapVariables,
+  registerCleverTapVariableCallbacks,
+  getCleverTapProductExperiencesSnapshot,
+  syncCleverTapVariables,
+  fetchCleverTapVariables
 } from '../services/clevertapSdkService';
 
 export function useFocusFlowViewModel() {
@@ -206,6 +215,32 @@ export function useFocusFlowViewModel() {
 
   // Live Activity & Payload Inspector state
   const [activityLogs, setActivityLogs] = useState([]);
+  const [webhookLogs, setWebhookLogs] = useState([]);
+
+  // Product Experiences (Remote Config & A/B Tests) real SDK state
+  const [peSnapshot, setPeSnapshot] = useState(() => {
+    const initialValues = {};
+    const initialList = PE_VARIABLE_DEFINITIONS.map((def) => {
+      initialValues[def.name] = def.defaultValue;
+      return { ...def, value: def.defaultValue, hasServerKey: false, isOverridden: false };
+    });
+    return {
+      values: initialValues,
+      variables: initialList,
+      allRemoteVars: {},
+      variants: [],
+      rawWzrkPe: null,
+      sdkVersion: null,
+      clevertapId: null
+    };
+  });
+  const [peLastFetchedAt, setPeLastFetchedAt] = useState(null);
+  const [peIsSyncing, setPeIsSyncing] = useState(false);
+  const [peIsFetching, setPeIsFetching] = useState(false);
+  const [peSyncResult, setPeSyncResult] = useState(null);
+  const [peCallbackEvents, setPeCallbackEvents] = useState([]);
+  const activeSessionRef = useRef(null);
+  activeSessionRef.current = activeSession;
 
   // Appends a new entry to the top of the Live Activity & Payload Inspector (capped at 100 to prevent unbounded growth)
   function addActivityLog(source, actionName, payloadData) {
@@ -220,6 +255,8 @@ export function useFocusFlowViewModel() {
         CLEVERTAP_POPUP: 'background: #d97706; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;',
         CLEVERTAP_NATIVE: 'background: #7c3aed; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;',
         CLEVERTAP_INBOX: 'background: #059669; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;',
+        CLEVERTAP_WEBHOOK: 'background: #e11d48; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;',
+        CLEVERTAP_PE: 'background: #0f766e; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;',
         BACKEND_SQLITE: 'background: #0d9488; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;'
       };
       const badgeStyle = categoryTheme[source] || 'background: #475569; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 11px;';
@@ -244,6 +281,127 @@ export function useFocusFlowViewModel() {
     setTimeout(() => {
       setStatusMessage((current) => (current === message ? '' : current));
     }, 4000);
+  }
+
+  // --- PRODUCT EXPERIENCES (REMOTE CONFIG & A/B TESTS) REAL SDK HELPERS ---
+
+  function recordPeCallbackEvent(callbackName, detail) {
+    setPeCallbackEvents((prev) => [
+      {
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        callbackName,
+        detail,
+        timestamp: new Date().toISOString()
+      },
+      ...prev.slice(0, 29)
+    ]);
+  }
+
+  function applyPeSnapshotToApp(snapshot, sourceLabel) {
+    if (!snapshot) return;
+    setPeSnapshot(snapshot);
+
+    // Dynamically apply remote default_focus_minutes to Focus Timer when idle
+    const remoteMins = Number(snapshot.values?.default_focus_minutes);
+    if (!activeSessionRef.current && Number.isFinite(remoteMins) && remoteMins > 0) {
+      const matchedPreset = TIMER_PRESETS.find((p) => p.minutes === remoteMins);
+      const nextPreset = matchedPreset || {
+        label: `${remoteMins} min (Remote Config)`,
+        minutes: remoteMins,
+        seconds: remoteMins * 60
+      };
+      setSelectedPreset((prev) => (prev?.minutes === nextPreset.minutes ? prev : nextPreset));
+      setSecondsRemaining((prev) => (prev === nextPreset.seconds ? prev : nextPreset.seconds));
+    }
+
+    if (sourceLabel) {
+      addActivityLog('CLEVERTAP_PE', sourceLabel, {
+        values: snapshot.values,
+        allRemoteVars: snapshot.allRemoteVars,
+        variants: snapshot.variants
+      });
+    }
+  }
+
+  function handleFetchPeVariables(reason = 'manual') {
+    setPeIsFetching(true);
+    let settled = false;
+
+    const timeoutId = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setPeIsFetching(false);
+        const snap = getCleverTapProductExperiencesSnapshot();
+        applyPeSnapshotToApp(snap);
+        recordPeCallbackEvent(`fetchVariables (${reason}) — no published vars returned`, {
+          hint: 'CleverTap returned no e.vars payload yet. Sync & Publish at least one Remote Config variable in CT Dashboard.'
+        });
+        if (reason === 'manual') {
+          showStatusToast('Fetch sent to CleverTap — no published Remote Config variables returned yet.');
+        }
+      }
+    }, 3500);
+
+    const res = fetchCleverTapVariables((snapshot) => {
+      settled = true;
+      clearTimeout(timeoutId);
+      setPeIsFetching(false);
+      const nowIso = new Date().toISOString();
+      setPeLastFetchedAt(nowIso);
+      recordPeCallbackEvent(`fetchVariables (${reason})`, {
+        remoteVarsCount: Object.keys(snapshot.allRemoteVars || {}).length,
+        variantsCount: (snapshot.variants || []).length
+      });
+      applyPeSnapshotToApp(snapshot, `clevertap.fetchVariables() succeeded (${reason})`);
+      if (reason === 'manual') {
+        showStatusToast('Fetched live Remote Config variables & A/B variants from CleverTap!');
+      }
+    });
+
+    if (res?.error) {
+      settled = true;
+      clearTimeout(timeoutId);
+      setPeIsFetching(false);
+      setErrorMessage(res.error);
+    }
+  }
+
+  async function handleSyncPeVariables() {
+    setPeIsSyncing(true);
+    setPeSyncResult(null);
+    setErrorMessage('');
+    try {
+      const res = await syncCleverTapVariables();
+      // Keep UI config state aligned with logLevel = 4 required by syncVariables()
+      setClevertapConfig((prev) => {
+        const next = { ...prev, logLevel: 4, wzrkDebug: true };
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem('focusflow_ct_config', JSON.stringify(next));
+        }
+        return next;
+      });
+      const resultObj = {
+        success: true,
+        message: `Synced ${res.syncedCount} variables to CleverTap Dashboard (Remote Config draft ready).`,
+        timestamp: new Date().toISOString()
+      };
+      setPeSyncResult(resultObj);
+      recordPeCallbackEvent('syncVariables (Success)', res);
+      addActivityLog('CLEVERTAP_PE', 'clevertap.syncVariables() succeeded', res);
+      showStatusToast(resultObj.message);
+    } catch (err) {
+      const resultObj = {
+        success: false,
+        message: err.message || 'syncVariables failed',
+        timestamp: new Date().toISOString()
+      };
+      setPeSyncResult(resultObj);
+      recordPeCallbackEvent('syncVariables (Failed)', { error: resultObj.message });
+      addActivityLog('CLEVERTAP_PE', 'clevertap.syncVariables() failed', resultObj);
+      setErrorMessage(resultObj.message);
+    } finally {
+      setPeIsSyncing(false);
+    }
   }
 
   // Loads user profile, tasks, focus sessions, and dashboard metrics from SQLite
@@ -271,6 +429,16 @@ export function useFocusFlowViewModel() {
         console.warn('[ViewModel] Initial CleverTap inbox sync warning:', err);
       }
 
+      // CleverTap Webhooks: Synchronize received webhooks from SQLite backend
+      try {
+        const whRes = await fetchCleverTapWebhooksFromBackend();
+        if (whRes && whRes.webhooks) {
+          setWebhookLogs(whRes.webhooks);
+        }
+      } catch (err) {
+        console.warn('[ViewModel] Initial webhook sync error:', err);
+      }
+
       addActivityLog('BACKEND_SQLITE', 'GET /api/dashboard & /api/tasks', {
         database: 'SQLite (focusflow.db)',
         userId: loadedUser.id,
@@ -290,17 +458,35 @@ export function useFocusFlowViewModel() {
 
   // Initial mount: Initialize CleverTap Web SDK, fire "App Launched", and load SQLite data
   useEffect(() => {
-    let initialCtConfig = { ...defaultCleverTapConfig, region: 'eu1' };
+    let initialCtConfig = { ...defaultCleverTapConfig, region: defaultCleverTapConfig.region || 'eu1' };
     if (typeof window !== 'undefined') {
       const savedConfigJson = window.localStorage.getItem('focusflow_ct_config');
+      const cachedCtAccount = window.localStorage.getItem('WZRK_ACCOUNT_ID');
+      let migratedFromOldAccount = cachedCtAccount === '587-878-Z97Z';
+
       if (savedConfigJson) {
         try {
           const parsed = JSON.parse(savedConfigJson);
-          initialCtConfig = { ...defaultCleverTapConfig, ...parsed, region: parsed.region || 'eu1' };
+          if (parsed.accountId === '587-878-Z97Z') {
+            migratedFromOldAccount = true;
+            window.localStorage.setItem('focusflow_ct_config', JSON.stringify(initialCtConfig));
+          } else {
+            initialCtConfig = { ...defaultCleverTapConfig, ...parsed, region: parsed.region || 'eu1' };
+          }
           setClevertapConfig(initialCtConfig);
         } catch {
           // Ignore malformed localStorage config
         }
+      }
+
+      // Clear stale CleverTap identity/push/PE caches when switching away from the old dashboard
+      if (migratedFromOldAccount && window.localStorage) {
+        Object.keys(window.localStorage).forEach((k) => {
+          if (k.startsWith('WZRK_') || k.startsWith('ct_webpush')) {
+            window.localStorage.removeItem(k);
+          }
+        });
+        window.sessionStorage?.removeItem('focusflow_ct_identified');
       }
     }
 
@@ -311,13 +497,55 @@ export function useFocusFlowViewModel() {
       window.localStorage.removeItem('WZRK_CAMP_G');
     }
 
+    // Detect Campaign ID Attribution parameter from incoming deep links (Topic 4: Campaign ID Personalization)
+    if (typeof window !== 'undefined' && window.location.search) {
+      const params = new URLSearchParams(window.location.search);
+      const detectedCid = params.get('cid') || params.get('ctmessage') || params.get('utm_campaign');
+      if (detectedCid) {
+        addActivityLog('CLEVERTAP_SDK', `Campaign Attribution Captured: ID ${detectedCid}`, {
+          campaignId: detectedCid,
+          sourceUrl: window.location.href,
+          timestamp: new Date().toISOString()
+        });
+        showStatusToast(`Attributed to Campaign ID: #${detectedCid}`);
+      }
+    }
+
     // 1. Initialize CleverTap Web SDK with Account ID, Token, and Region
     const initResult = initializeCleverTapSdk(initialCtConfig);
-    addActivityLog('CLEVERTAP_SDK', 'clevertap.init (587-878-Z97Z / eu1)', initResult);
+    addActivityLog('CLEVERTAP_SDK', `clevertap.init (${initialCtConfig.accountId} / ${initialCtConfig.region})`, initResult);
 
-    // 2. Track "App Launched" event
+    // 1b. Define real Product Experiences variables & wire official SDK callbacks
+    const definedRes = defineCleverTapVariables();
+    addActivityLog('CLEVERTAP_PE', 'clevertap.defineVariable (8 variables)', definedRes);
+
+    const cleanupPeCallbacks = registerCleverTapVariableCallbacks({
+      onOneTimeVariablesChanged: () => {
+        const snap = getCleverTapProductExperiencesSnapshot();
+        setPeLastFetchedAt(new Date().toISOString());
+        recordPeCallbackEvent('addOneTimeVariablesChangedCallback', snap.values);
+        applyPeSnapshotToApp(snap, 'clevertap.addOneTimeVariablesChangedCallback fired');
+      },
+      onVariablesChanged: () => {
+        const snap = getCleverTapProductExperiencesSnapshot();
+        setPeLastFetchedAt(new Date().toISOString());
+        recordPeCallbackEvent('addVariablesChangedCallback', snap.values);
+        applyPeSnapshotToApp(snap, 'clevertap.addVariablesChangedCallback fired');
+      },
+      onVariableValueChanged: (changed) => {
+        recordPeCallbackEvent(`addValueChangedCallback (${changed.name})`, {
+          value: changed.value,
+          defaultValue: changed.defaultValue
+        });
+      }
+    });
+
+    // Hydrate any cached WZRK_PE values immediately while network fetch runs
+    applyPeSnapshotToApp(getCleverTapProductExperiencesSnapshot());
+
+    // 2. Track custom app launch event (named "Web App Launched" to avoid CleverTap Error 513)
     const launchEvent = sendCleverTapEvent(CLEVERTAP_EVENTS.APP_LAUNCHED);
-    addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("App Launched")', launchEvent);
+    addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Web App Launched")', launchEvent);
 
     // 3. Load user data from SQLite (defaults to Elena Vance)
     const savedUserId =
@@ -344,6 +572,7 @@ export function useFocusFlowViewModel() {
             addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("dashboard refresh")', refreshEv1);
             const refreshEv2 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH_TITLE);
             addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Refresh")', refreshEv2);
+            handleFetchPeVariables('startup-after-login');
           }, 600);
         } else {
           // Already identified: fire Dashboard Viewed and dashboard refresh directly so campaigns qualify instantly
@@ -353,6 +582,7 @@ export function useFocusFlowViewModel() {
           addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("dashboard refresh")', refreshEv1);
           const refreshEv2 = sendCleverTapEvent(CLEVERTAP_EVENTS.DASHBOARD_REFRESH_TITLE);
           addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Dashboard Refresh")', refreshEv2);
+          handleFetchPeVariables('startup');
         }
 
         // Check storage after network delay to log qualification status in Live Inspector
@@ -377,6 +607,10 @@ export function useFocusFlowViewModel() {
         }, 2500);
       }
     });
+
+    return () => {
+      cleanupPeCallbacks();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -874,10 +1108,10 @@ export function useFocusFlowViewModel() {
     showStatusToast('CleverTap cache purged. Stale campaigns cleared.');
     addActivityLog('CLEVERTAP_SDK', 'Purged CleverTap Local Storage Cache & Resyncing', {
       purgedKeys: purgeResult.removedKeys || ['WZRK_CAMP', 'WZRK_QC'],
-      status: 'Clean state. Firing App Launched to fetch active campaigns...'
+      status: 'Clean state. Firing Web App Launched to fetch active campaigns...'
     });
     const launchEv = sendCleverTapEvent(CLEVERTAP_EVENTS.APP_LAUNCHED);
-    addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("App Launched") [Resync]', launchEv);
+    addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Web App Launched") [Resync]', launchEv);
     setTimeout(() => {
       const campaigns = getCleverTapQualifiedCampaigns();
       addActivityLog('CLEVERTAP_POPUP', 'Campaign Resync Result', {
@@ -1438,6 +1672,54 @@ export function useFocusFlowViewModel() {
     showStatusToast(`Executed ${apiName}()`);
   }
 
+  // --- CLEVERTAP WEBHOOK ACTIONS ---
+  async function handleRefreshWebhooks() {
+    try {
+      const res = await fetchCleverTapWebhooksFromBackend();
+      if (res && res.webhooks) {
+        setWebhookLogs(res.webhooks);
+        addActivityLog('CLEVERTAP_WEBHOOK', 'GET /api/webhook/clevertap/logs', {
+          count: res.count,
+          webhooks: res.webhooks
+        });
+      }
+    } catch (err) {
+      console.warn('Webhook refresh error:', err);
+    }
+  }
+
+  async function handleSimulateWebhook(customPayload) {
+    try {
+      const res = await simulateCleverTapWebhookOnBackend(customPayload);
+      const whRes = await fetchCleverTapWebhooksFromBackend();
+      if (whRes && whRes.webhooks) {
+        setWebhookLogs(whRes.webhooks);
+      }
+      addActivityLog('CLEVERTAP_WEBHOOK', 'POST /api/webhook/clevertap', {
+        action: 'CleverTap Webhook Received',
+        response: res,
+        payload: customPayload || 'Standard test payload'
+      });
+      showStatusToast('Simulated CleverTap Webhook received & logged in SQLite!');
+      return res;
+    } catch (err) {
+      showStatusToast(`Webhook error: ${err.message}`);
+    }
+  }
+
+  async function handleClearWebhooks() {
+    try {
+      await clearCleverTapWebhooksOnBackend();
+      setWebhookLogs([]);
+      addActivityLog('CLEVERTAP_WEBHOOK', 'DELETE /api/webhook/clevertap/logs', {
+        cleared: true
+      });
+      showStatusToast('Cleared all CleverTap webhook records from SQLite');
+    } catch (err) {
+      showStatusToast(`Error clearing webhooks: ${err.message}`);
+    }
+  }
+
   // --- AUTHENTICATION & IDENTITY ACTIONS (clevertap.onUserLogin.push) ---
 
   // Registers a new user in SQLite and identifies them via clevertap.onUserLogin.push
@@ -1464,6 +1746,7 @@ export function useFocusFlowViewModel() {
         'Focus Goal': newUser.focusGoal
       });
       addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("User Registered")', ctRegisterEvent);
+      setTimeout(() => handleFetchPeVariables('register'), 600);
 
       showStatusToast(`Welcome to FocusFlow, ${newUser.name}!`);
     } catch (error) {
@@ -1494,6 +1777,7 @@ export function useFocusFlowViewModel() {
         Email: loggedInUser.email
       });
       addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("User Logged In")', ctLoginEvent);
+      setTimeout(() => handleFetchPeVariables('login'), 600);
 
       showStatusToast(`Signed in as ${loggedInUser.name}`);
     } catch (error) {
@@ -1535,6 +1819,7 @@ export function useFocusFlowViewModel() {
         'Notifications Enabled': Boolean(response.user.preferences?.notificationsEnabled)
       });
       addActivityLog('CLEVERTAP_SDK', 'clevertap.event.push("Settings Updated")', settingsEv);
+      setTimeout(() => handleFetchPeVariables('profile-update'), 600);
 
       showStatusToast('Profile saved to SQLite & pushed via clevertap.profile.push!');
     } catch (error) {
@@ -1625,6 +1910,7 @@ export function useFocusFlowViewModel() {
     // 3. Increment total purchases count
     const incResult = incrementCleverTapProfileProperty('Total Purchases', 1);
     addActivityLog('CLEVERTAP_SDK', 'clevertap.handleIncrementValue("Total Purchases", 1)', incResult);
+    setTimeout(() => handleFetchPeVariables('pro-upgrade'), 600);
 
     setIsProModalOpen(false);
     showStatusToast(`🎉 Upgraded to FocusFlow Pro! Charged event pushed to CleverTap.`);
@@ -2031,6 +2317,22 @@ export function useFocusFlowViewModel() {
     handleInboxNotificationViewed,
     handleInboxNotificationClicked,
     handleSimulateIncomingInboxMessage,
-    handleRunInboxApiTest
+    handleRunInboxApiTest,
+
+    // CleverTap Webhooks state & handlers
+    webhookLogs,
+    handleRefreshWebhooks,
+    handleSimulateWebhook,
+    handleClearWebhooks,
+
+    // Product Experiences (Remote Config & A/B Tests) real SDK state & handlers
+    peSnapshot,
+    peLastFetchedAt,
+    peIsSyncing,
+    peIsFetching,
+    peSyncResult,
+    peCallbackEvents,
+    handleSyncPeVariables,
+    handleFetchPeVariables
   };
 }

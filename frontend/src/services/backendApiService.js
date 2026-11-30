@@ -242,5 +242,29 @@ export async function simulateIncomingInboxNotificationOnBackend(payload = {}) {
   return parseJsonResponse(response, 'Failed to simulate incoming inbox notification');
 }
 
+// Fetches recent CleverTap Webhooks received by the backend
+export async function fetchCleverTapWebhooksFromBackend() {
+  const response = await fetch(`${API_BASE_URL}/webhook/clevertap/logs`);
+  return parseJsonResponse(response, 'Failed to fetch CleverTap webhooks');
+}
+
+// Clears all stored CleverTap Webhook records in the database
+export async function clearCleverTapWebhooksOnBackend() {
+  const response = await fetch(`${API_BASE_URL}/webhook/clevertap/logs`, {
+    method: 'DELETE'
+  });
+  return parseJsonResponse(response, 'Failed to clear CleverTap webhooks');
+}
+
+// Simulates an incoming CleverTap Webhook payload
+export async function simulateCleverTapWebhookOnBackend(payload = {}) {
+  const response = await fetch(`${API_BASE_URL}/webhook/clevertap/simulate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  return parseJsonResponse(response, 'Failed to simulate CleverTap webhook');
+}
+
 
 

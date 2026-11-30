@@ -141,7 +141,7 @@ function handleSimulatePushNotification(req, res) {
         vibrate: [200, 100, 200],
         data: {
           deepLink: deepLink || 'http://localhost:3000/#timer',
-          clevertapAccount: '587-878-Z97Z',
+          clevertapAccount: 'K57-R8W-597Z',
           region: 'eu1'
         },
         actions: Array.isArray(ctaButtons) ? ctaButtons : [

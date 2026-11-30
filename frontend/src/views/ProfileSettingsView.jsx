@@ -45,8 +45,8 @@ export default function ProfileSettingsView({
 
   // Local state for CleverTap SDK credentials & initialization fields
   const [sdkForm, setSdkForm] = useState({
-    accountId: clevertapConfig?.accountId || '587-878-Z97Z',
-    token: clevertapConfig?.token || 'bab-ab5',
+    accountId: clevertapConfig?.accountId || 'K57-R8W-597Z',
+    token: clevertapConfig?.token || '0b2-a53',
     region: clevertapConfig?.region || 'eu1',
     targetDomain: clevertapConfig?.targetDomain || '',
     spa: clevertapConfig?.spa ?? true
@@ -303,7 +303,7 @@ export default function ProfileSettingsView({
               required
               value={sdkForm.accountId}
               onChange={(e) => setSdkForm((prev) => ({ ...prev, accountId: e.target.value }))}
-              placeholder="587-878-Z97Z"
+              placeholder="K57-R8W-597Z"
               className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -316,7 +316,7 @@ export default function ProfileSettingsView({
               type="text"
               value={sdkForm.token}
               onChange={(e) => setSdkForm((prev) => ({ ...prev, token: e.target.value }))}
-              placeholder="bab-ab5"
+              placeholder="0b2-a53"
               className="w-full px-3 py-2 text-sm font-mono rounded-xl border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -330,7 +330,7 @@ export default function ProfileSettingsView({
               onChange={(e) => setSdkForm((prev) => ({ ...prev, region: e.target.value }))}
               className="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
             >
-              <option value="eu1">eu1 — Europe (Your Region)</option>
+              <option value="eu1">eu1 — Global / Europe (Your Region)</option>
               <option value="in1">in1 — India</option>
               <option value="us1">us1 — United States</option>
               <option value="sg1">sg1 — Singapore</option>
@@ -551,12 +551,13 @@ export default function ProfileSettingsView({
           <label className="block text-xs font-semibold text-slate-700 mb-2">
             SDK Log Level — clevertap.setLogLevel(LOG_LEVEL)
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {[
               { level: 0, label: '0: Disable All' },
               { level: 1, label: '1: Errors Only' },
               { level: 2, label: '2: Errors & Info' },
-              { level: 3, label: '3: All Verbose Logs' }
+              { level: 3, label: '3: Verbose Logs' },
+              { level: 4, label: '4: Debug + PE Sync' }
             ].map((item) => (
               <button
                 key={item.level}

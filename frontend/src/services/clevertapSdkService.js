@@ -9,7 +9,7 @@
 
 // Canonical event names adapted from integrations/focusflow_int/web/events.ts
 export const CLEVERTAP_EVENTS = {
-  APP_LAUNCHED: 'App Launched',
+  APP_LAUNCHED: 'Web App Launched', // Renamed from 'App Launched' to avoid CleverTap Error 513 (restricted system event)
   USER_REGISTERED: 'User Registered',
   USER_LOGGED_IN: 'User Logged In',
   USER_LOGGED_OUT: 'User Logged Out',
@@ -30,13 +30,13 @@ export const CLEVERTAP_EVENTS = {
   CONSENT_UPDATED: 'Consent Updated'
 };
 
-// Default SDK credentials provided by user (Account ID: 587-878-Z97Z, Token: bab-ab5, Region: eu1)
+// Default SDK credentials (Account ID: K57-R8W-597Z, Token: 0b2-a53, Region: global -> eu1)
 export const defaultCleverTapConfig = {
-  accountId: process.env.NEXT_PUBLIC_CLEVERTAP_ACCOUNT_ID || '587-878-Z97Z',
-  token: process.env.NEXT_PUBLIC_CLEVERTAP_TOKEN || 'bab-ab5',
+  accountId: process.env.NEXT_PUBLIC_CLEVERTAP_ACCOUNT_ID || 'K57-R8W-597Z',
+  token: process.env.NEXT_PUBLIC_CLEVERTAP_TOKEN || '0b2-a53',
   region: process.env.NEXT_PUBLIC_CLEVERTAP_REGION || 'eu1',
   targetDomain: process.env.NEXT_PUBLIC_CLEVERTAP_TARGET_DOMAIN || '',
-  logLevel: 3, // 0: off, 1: errors, 2: info + errors, 3: all logs
+  logLevel: 4, // 0: off, 1: errors, 2: info + errors, 3: all logs, 4: debug + PE syncVariables
   spa: true,
   dismissSpamControl: true, // Web SDK v2.0+ default: true. Set false to restrict repeat notifications per session.
   optOut: false,
@@ -44,6 +44,16 @@ export const defaultCleverTapConfig = {
   isOffline: false,
   wzrkDebug: true
 };
+
+// Secondary dashboard instance credentials for simultaneous multi-dashboard tracking (Web SDK v3.0.0+)
+export const secondaryCleverTapConfig = {
+  accountId: process.env.NEXT_PUBLIC_CLEVERTAP_SECONDARY_ACCOUNT_ID || '587-878-Z97Z',
+  token: process.env.NEXT_PUBLIC_CLEVERTAP_SECONDARY_TOKEN || 'bab-ab5',
+  region: process.env.NEXT_PUBLIC_CLEVERTAP_SECONDARY_REGION || 'eu1',
+  targetDomain: process.env.NEXT_PUBLIC_CLEVERTAP_SECONDARY_TARGET_DOMAIN || ''
+};
+
+let secondaryCleverTapInstance = null;
 
 // Safely loads the clevertap-web-sdk package in the browser (avoids Next.js SSR crashes)
 export function getCleverTapInstance() {
@@ -70,7 +80,23 @@ export function getCleverTapInstance() {
   return window.clevertap || null;
 }
 
-// 1. INITIALIZE SDK (clevertap.init + spa + dismissSpamControl + privacy + setLogLevel)
+// Returns the secondary CleverTap Web SDK instance (e.g., window.clevertap_587_878_Z97Z) if initialized
+export function getSecondaryCleverTapInstance() {
+  if (typeof window === 'undefined') return null;
+  if (secondaryCleverTapInstance) return secondaryCleverTapInstance;
+  const globalKey = `clevertap_${secondaryCleverTapConfig.accountId.replace(/-/g, '_')}`;
+  return window[globalKey] || null;
+}
+
+// Runs a callback on the primary instance and any initialized secondary instance
+function forEachCleverTapInstance(fn) {
+  const primary = getCleverTapInstance();
+  const secondary = getSecondaryCleverTapInstance();
+  if (primary) fn(primary, false);
+  if (secondary && secondary !== primary) fn(secondary, true);
+}
+
+// 1. INITIALIZE SDK (clevertap.init + secondary createInstance + spa + dismissSpamControl + privacy + setLogLevel)
 export function initializeCleverTapSdk(customConfig = {}) {
   const clevertap = getCleverTapInstance();
   const config = { ...defaultCleverTapConfig, ...customConfig };
@@ -116,9 +142,46 @@ export function initializeCleverTapSdk(customConfig = {}) {
 
     // Do not enable enableFetchApi as CleverTap endpoint returns script ($WZRK_WR), which crashes JSON.parse in handleFetchResponse
 
-    // Set SDK console log level (0 = off, 1 = errors, 2 = info, 3 = all logs)
+    // Set SDK console log level (0 = off, 1 = errors, 2 = info, 3 = all logs, 4 = debug + PE sync)
     if (typeof clevertap.setLogLevel === 'function') {
-      clevertap.setLogLevel(Number(config.logLevel ?? 3));
+      clevertap.setLogLevel(Number(config.logLevel ?? 4));
+    }
+
+    // Initialize secondary dashboard instance (587-878-Z97Z) if distinct from primary
+    const secId = customConfig.secondaryAccountId || secondaryCleverTapConfig.accountId;
+    const secToken = customConfig.secondaryToken || secondaryCleverTapConfig.token;
+    const secRegion = customConfig.secondaryRegion || secondaryCleverTapConfig.region;
+    const secDomain = (customConfig.secondaryTargetDomain ?? secondaryCleverTapConfig.targetDomain)?.trim() || undefined;
+    let activeSecondaryId = null;
+
+    if (
+      secId &&
+      secId !== config.accountId &&
+      clevertap.CleverTap &&
+      typeof clevertap.CleverTap.createInstance === 'function'
+    ) {
+      const existingSecondary = getSecondaryCleverTapInstance();
+      const ct2 =
+        existingSecondary ||
+        clevertap.CleverTap.createInstance({
+          accountId: secId,
+          region: secRegion,
+          ...(secDomain ? { targetDomain: secDomain } : {}),
+          ...(secToken ? { token: secToken } : {})
+        });
+      if (ct2) {
+        if (!existingSecondary) {
+          ct2.init();
+          ct2.privacy.push({ optOut: Boolean(config.optOut) });
+          ct2.privacy.push({ useIP: Boolean(config.useIP) });
+          ct2.enablePersonalization = true;
+        }
+        if (typeof ct2.setLogLevel === 'function') {
+          ct2.setLogLevel(Number(config.logLevel ?? 4));
+        }
+        secondaryCleverTapInstance = ct2;
+        activeSecondaryId = secId;
+      }
     }
 
     // Enable verbose browser console debugging
@@ -129,12 +192,13 @@ export function initializeCleverTapSdk(customConfig = {}) {
     }
 
     console.log(
-      `[CleverTap Web SDK] Initialized with Account ID: ${config.accountId}, Region: ${config.region}, Token: ${config.token}`
+      `[CleverTap Web SDK] Initialized with Account ID: ${config.accountId}, Region: ${config.region}, Token: ${config.token}${activeSecondaryId ? ` | Secondary: ${activeSecondaryId}` : ''}`
     );
 
     return {
-      method: 'clevertap.init(accountId, region, targetDomain, token)',
+      method: 'clevertap.init + CleverTap.createInstance (multi-instance)',
       accountId: config.accountId,
+      secondaryAccountId: activeSecondaryId,
       token: config.token || '(not set)',
       region: config.region,
       targetDomain: config.targetDomain || 'clevertap-prod.com (default)',
@@ -208,20 +272,22 @@ export function sendCleverTapUserLogin(user, dashboardStats = {}) {
     }
   };
 
-  if (clevertap) {
+  forEachCleverTapInstance((ct) => {
     try {
-      // Pass a clone of Site with fresh Date instances because CleverTap SDK mutates the object in place
-      clevertap.onUserLogin.push({
+      // Pass a fresh clone per instance because CleverTap SDK mutates Site/Date objects in place
+      ct.onUserLogin.push({
         Site: {
           ...sitePayload.Site,
-          DOB: new Date(validDob.getTime())
+          DOB: new Date(validDob.getTime()),
+          'category-resubscribe': { email: [...sitePayload.Site['category-resubscribe'].email] },
+          'category-unsubscribe': { email: [...sitePayload.Site['category-unsubscribe'].email] }
         }
       });
-      console.log('[CleverTap Web SDK] onUserLogin successfully pushed for:', userEmail);
     } catch (error) {
       console.warn('[CleverTap Web SDK] onUserLogin error:', error);
     }
-  }
+  });
+  console.log('[CleverTap Web SDK] onUserLogin pushed for:', userEmail);
 
   return {
     method: 'clevertap.onUserLogin.push',
@@ -273,21 +339,21 @@ export function sendCleverTapProfileUpdate(user, dashboardStats = {}) {
     }
   };
 
-  if (clevertap) {
+  forEachCleverTapInstance((ct) => {
     try {
-      // Pass a clone of Site with fresh Date instances because CleverTap SDK mutates the object in place
-      clevertap.profile.push({
+      // Pass a fresh clone per instance because CleverTap SDK mutates Site/Date objects in place
+      ct.profile.push({
         Site: {
           ...sitePayload.Site,
           DOB: new Date(validDob.getTime()),
           'Last Active Date': new Date(lastActiveDate.getTime())
         }
       });
-      console.log('[CleverTap Web SDK] profile.push successfully pushed for:', userEmail);
     } catch (error) {
       console.warn('[CleverTap Web SDK] profile.push error:', error);
     }
-  }
+  });
+  console.log('[CleverTap Web SDK] profile.push pushed for:', userEmail);
 
   return {
     method: 'clevertap.profile.push',
@@ -303,23 +369,24 @@ export function sendCleverTapProfileUpdate(user, dashboardStats = {}) {
 
 // 4. SET USER LOCATION (clevertap.getLocation(lat, lng))
 export function sendCleverTapLocation(lat = null, lng = null) {
-  const clevertap = getCleverTapInstance();
   let result = {};
 
-  if (clevertap && typeof clevertap.getLocation === 'function') {
-    try {
-      if (lat !== null && lng !== null) {
-        clevertap.getLocation(Number(lat), Number(lng));
-        result = { mode: 'manual', latitude: Number(lat), longitude: Number(lng) };
-      } else {
-        clevertap.getLocation();
-        result = { mode: 'auto-geolocation' };
+  forEachCleverTapInstance((ct) => {
+    if (typeof ct.getLocation === 'function') {
+      try {
+        if (lat !== null && lng !== null) {
+          ct.getLocation(Number(lat), Number(lng));
+          result = { mode: 'manual', latitude: Number(lat), longitude: Number(lng) };
+        } else {
+          ct.getLocation();
+          result = { mode: 'auto-geolocation' };
+        }
+      } catch (error) {
+        console.warn('[CleverTap Web SDK] getLocation error:', error);
+        result = { error: error.message };
       }
-    } catch (error) {
-      console.warn('[CleverTap Web SDK] getLocation error:', error);
-      result = { error: error.message };
     }
-  }
+  });
 
   return {
     method: lat !== null ? `clevertap.getLocation(${lat}, ${lng})` : 'clevertap.getLocation()',
@@ -329,16 +396,17 @@ export function sendCleverTapLocation(lat = null, lng = null) {
 
 // 5. INCREMENT / DECREMENT NUMERIC PROFILE PROPERTIES
 export function incrementCleverTapProfileProperty(propName, propValue = 1) {
-  const clevertap = getCleverTapInstance();
   const numericValue = Number(propValue) || 1;
 
-  if (clevertap && typeof clevertap.handleIncrementValue === 'function') {
-    try {
-      clevertap.handleIncrementValue(propName, numericValue);
-    } catch (error) {
-      console.warn('[CleverTap Web SDK] handleIncrementValue error:', error);
+  forEachCleverTapInstance((ct) => {
+    if (typeof ct.handleIncrementValue === 'function') {
+      try {
+        ct.handleIncrementValue(propName, numericValue);
+      } catch (error) {
+        console.warn('[CleverTap Web SDK] handleIncrementValue error:', error);
+      }
     }
-  }
+  });
 
   return {
     method: `clevertap.handleIncrementValue("${propName}", ${numericValue})`,
@@ -348,16 +416,17 @@ export function incrementCleverTapProfileProperty(propName, propValue = 1) {
 }
 
 export function decrementCleverTapProfileProperty(propName, propValue = 1) {
-  const clevertap = getCleverTapInstance();
   const numericValue = Number(propValue) || 1;
 
-  if (clevertap && typeof clevertap.handleDecrementValue === 'function') {
-    try {
-      clevertap.handleDecrementValue(propName, numericValue);
-    } catch (error) {
-      console.warn('[CleverTap Web SDK] handleDecrementValue error:', error);
+  forEachCleverTapInstance((ct) => {
+    if (typeof ct.handleDecrementValue === 'function') {
+      try {
+        ct.handleDecrementValue(propName, numericValue);
+      } catch (error) {
+        console.warn('[CleverTap Web SDK] handleDecrementValue error:', error);
+      }
     }
-  }
+  });
 
   return {
     method: `clevertap.handleDecrementValue("${propName}", ${numericValue})`,
@@ -368,23 +437,22 @@ export function decrementCleverTapProfileProperty(propName, propValue = 1) {
 
 // 6. TRACK CUSTOM USER EVENTS (clevertap.event.push)
 export function sendCleverTapEvent(eventName, eventProperties = null) {
-  const clevertap = getCleverTapInstance();
   const hasProperties =
     eventProperties &&
     typeof eventProperties === 'object' &&
     Object.keys(eventProperties).length > 0;
 
-  if (clevertap) {
+  forEachCleverTapInstance((ct) => {
     try {
       if (hasProperties) {
-        clevertap.event.push(eventName, eventProperties);
+        ct.event.push(eventName, { ...eventProperties });
       } else {
-        clevertap.event.push(eventName);
+        ct.event.push(eventName);
       }
     } catch (error) {
       console.warn(`[CleverTap Web SDK] event.push("${eventName}") error:`, error);
     }
-  }
+  });
 
   return {
     method: hasProperties
@@ -397,8 +465,6 @@ export function sendCleverTapEvent(eventName, eventProperties = null) {
 
 // 7. RECORD PURCHASES VIA "CHARGED" SPECIAL EVENT (clevertap.event.push("Charged", ...))
 export function sendCleverTapChargedEvent(chargeData) {
-  const clevertap = getCleverTapInstance();
-
   const chargedPayload = {
     Amount: Number(chargeData.amount) || 29.99,
     'Payment mode': chargeData.paymentMode || 'Credit Card',
@@ -419,13 +485,16 @@ export function sendCleverTapChargedEvent(chargeData) {
     ]
   };
 
-  if (clevertap) {
+  forEachCleverTapInstance((ct) => {
     try {
-      clevertap.event.push('Charged', chargedPayload);
+      ct.event.push('Charged', {
+        ...chargedPayload,
+        Items: chargedPayload.Items.map((item) => ({ ...item }))
+      });
     } catch (error) {
       console.warn('[CleverTap Web SDK] Charged event error:', error);
     }
-  }
+  });
 
   return {
     method: 'clevertap.event.push("Charged", payload)',
@@ -435,16 +504,14 @@ export function sendCleverTapChargedEvent(chargeData) {
 
 // 8. PRIVACY & DATA CONSENT (clevertap.privacy.push)
 export function sendCleverTapPrivacyUpdate(optOutBoolean, useIpBoolean = false) {
-  const clevertap = getCleverTapInstance();
-
-  if (clevertap) {
+  forEachCleverTapInstance((ct) => {
     try {
-      clevertap.privacy.push({ optOut: Boolean(optOutBoolean) });
-      clevertap.privacy.push({ useIP: Boolean(useIpBoolean) });
+      ct.privacy.push({ optOut: Boolean(optOutBoolean) });
+      ct.privacy.push({ useIP: Boolean(useIpBoolean) });
     } catch (error) {
       console.warn('[CleverTap Web SDK] privacy.push error:', error);
     }
-  }
+  });
 
   return {
     method: 'clevertap.privacy.push',
@@ -457,16 +524,17 @@ export function sendCleverTapPrivacyUpdate(optOutBoolean, useIpBoolean = false) 
 
 // 9. DEBUGGING LOG LEVEL & WZRK_D
 export function updateCleverTapDebugSettings(logLevel = 3, enableWzrkDebug = true) {
-  const clevertap = getCleverTapInstance();
   const numericLevel = Number(logLevel);
 
-  if (clevertap && typeof clevertap.setLogLevel === 'function') {
-    try {
-      clevertap.setLogLevel(numericLevel);
-    } catch (error) {
-      console.warn('[CleverTap Web SDK] setLogLevel error:', error);
+  forEachCleverTapInstance((ct) => {
+    if (typeof ct.setLogLevel === 'function') {
+      try {
+        ct.setLogLevel(numericLevel);
+      } catch (error) {
+        console.warn('[CleverTap Web SDK] setLogLevel error:', error);
+      }
     }
-  }
+  });
 
   if (typeof window !== 'undefined') {
     if (enableWzrkDebug) {
@@ -485,16 +553,17 @@ export function updateCleverTapDebugSettings(logLevel = 3, enableWzrkDebug = tru
 
 // 10. OFFLINE MODE (clevertap.setOffline)
 export function updateCleverTapOfflineMode(isOfflineBoolean) {
-  const clevertap = getCleverTapInstance();
   const offlineState = Boolean(isOfflineBoolean);
 
-  if (clevertap && typeof clevertap.setOffline === 'function') {
-    try {
-      clevertap.setOffline(offlineState);
-    } catch (error) {
-      console.warn('[CleverTap Web SDK] setOffline error:', error);
+  forEachCleverTapInstance((ct) => {
+    if (typeof ct.setOffline === 'function') {
+      try {
+        ct.setOffline(offlineState);
+      } catch (error) {
+        console.warn('[CleverTap Web SDK] setOffline error:', error);
+      }
     }
-  }
+  });
 
   return {
     method: `clevertap.setOffline(${offlineState})`,
@@ -774,22 +843,8 @@ export function renderCleverTapNotificationViewed(customNotificationPayload = {}
     }
   }
 
-  // Also record explicit Notification Viewed event to guarantee dashboard attribution
-  if (clevertap && clevertap.event && typeof clevertap.event.push === 'function') {
-    try {
-      clevertap.event.push('Notification Viewed', {
-        wzrk_id: msgId,
-        'Campaign id': campaignOnlyId,
-        ...(pivotId ? { wzrk_pivot: pivotId } : {})
-      });
-      console.log('[CleverTap Web SDK] event.push("Notification Viewed") recorded:', {
-        wzrk_id: msgId,
-        campaignId: campaignOnlyId
-      });
-    } catch (e) {
-      console.warn('[CleverTap Web SDK] event.push Notification Viewed error:', e);
-    }
-  }
+  // Note: clevertap.renderNotificationViewed(payload) handles impression tracking internally.
+  // Manual clevertap.event.push('Notification Viewed') is omitted to avoid Error 513 (restricted system event).
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -836,23 +891,8 @@ export function renderCleverTapNotificationClicked(customNotificationPayload = {
     }
   }
 
-  // Also record explicit Notification Clicked event to guarantee dashboard attribution
-  if (clevertap && clevertap.event && typeof clevertap.event.push === 'function') {
-    try {
-      clevertap.event.push('Notification Clicked', {
-        wzrk_id: msgId,
-        'Campaign id': campaignOnlyId,
-        wzrk_c2a: c2a
-      });
-      console.log('[CleverTap Web SDK] event.push("Notification Clicked") recorded:', {
-        wzrk_id: msgId,
-        campaignId: campaignOnlyId,
-        wzrk_c2a: c2a
-      });
-    } catch (e) {
-      console.warn('[CleverTap Web SDK] event.push Notification Clicked error:', e);
-    }
-  }
+  // Note: clevertap.renderNotificationClicked(payload) handles click tracking internally.
+  // Manual clevertap.event.push('Notification Clicked') is omitted to avoid Error 513 (restricted system event).
 
   if (typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -1973,6 +2013,297 @@ export function calculateWebInboxPosition(bellRect, positionMode = 'top-right', 
   }
 
   return coords;
+}
+
+// ============================================================================
+// PRODUCT EXPERIENCES — REMOTE CONFIG & A/B TESTS (REAL CLEVERTAP WEB SDK)
+// Requires Web SDK v1.11.10+ (Remote Config) & v2.7.2+ (getVariants).
+// Zero mocks or fake fallbacks: reads/syncs/fetches strictly via CleverTap SDK.
+// ============================================================================
+
+export const PE_VARIABLE_DEFINITIONS = [
+  {
+    name: 'hero_banner_title',
+    type: 'string',
+    defaultValue: 'Ready to enter deep work?',
+    controls: 'Dashboard Hero Banner Title'
+  },
+  {
+    name: 'hero_banner_subtitle',
+    type: 'string',
+    defaultValue: 'Launch a timed Pomodoro session linked to one of your tasks and track your focus progress.',
+    controls: 'Dashboard Hero Banner Subtitle'
+  },
+  {
+    name: 'hero_cta_text',
+    type: 'string',
+    defaultValue: 'Launch Focus Timer',
+    controls: 'Dashboard Hero Banner CTA Button'
+  },
+  {
+    name: 'hero_banner_color',
+    type: 'string',
+    defaultValue: '#4f46e5',
+    controls: 'Dashboard Hero Banner Background Color (HEX)'
+  },
+  {
+    name: 'show_promo_announcement',
+    type: 'boolean',
+    defaultValue: false,
+    controls: 'Top Global Announcement Bar Visibility'
+  },
+  {
+    name: 'promo_announcement_text',
+    type: 'string',
+    defaultValue: 'FocusFlow Pro is live — unlock unlimited deep work analytics!',
+    controls: 'Top Global Announcement Bar Copy'
+  },
+  {
+    name: 'default_focus_minutes',
+    type: 'number',
+    defaultValue: 25,
+    controls: 'Focus Timer Default Duration (Minutes)'
+  },
+  {
+    name: 'show_pro_upgrade_card',
+    type: 'boolean',
+    defaultValue: true,
+    controls: 'Sidebar Pro Upgrade Card Visibility'
+  }
+];
+
+const definedPeVarInstances = {};
+
+// Defines all Product Experiences variables on the live CleverTap SDK instance
+export function defineCleverTapVariables() {
+  const clevertap = getCleverTapInstance();
+  if (!clevertap || typeof clevertap.defineVariable !== 'function') {
+    return { defined: [], error: 'clevertap.defineVariable is unavailable on SDK instance' };
+  }
+
+  const defined = [];
+  for (const def of PE_VARIABLE_DEFINITIONS) {
+    const varInst = clevertap.defineVariable(def.name, def.defaultValue);
+    if (varInst) {
+      definedPeVarInstances[def.name] = varInst;
+      defined.push({
+        name: def.name,
+        type: def.type,
+        defaultValue: typeof varInst.getdefaultValue === 'function' ? varInst.getdefaultValue() : def.defaultValue,
+        value: typeof varInst.getValue === 'function' ? varInst.getValue() : def.defaultValue
+      });
+    }
+  }
+
+  return { method: 'clevertap.defineVariable(...)', count: defined.length, defined };
+}
+
+// Registers real SDK global + per-variable change callbacks and returns a cleanup function
+export function registerCleverTapVariableCallbacks({
+  onVariablesChanged,
+  onOneTimeVariablesChanged,
+  onVariableValueChanged
+} = {}) {
+  const clevertap = getCleverTapInstance();
+  if (!clevertap) return () => {};
+
+  defineCleverTapVariables();
+
+  if (onVariablesChanged && typeof clevertap.addVariablesChangedCallback === 'function') {
+    clevertap.addVariablesChangedCallback(onVariablesChanged);
+  }
+  if (onOneTimeVariablesChanged && typeof clevertap.addOneTimeVariablesChangedCallback === 'function') {
+    clevertap.addOneTimeVariablesChangedCallback(onOneTimeVariablesChanged);
+  }
+
+  const perVarHandlers = [];
+  if (onVariableValueChanged) {
+    for (const def of PE_VARIABLE_DEFINITIONS) {
+      const varInst = definedPeVarInstances[def.name];
+      if (varInst && typeof varInst.addValueChangedCallback === 'function') {
+        const handler = (changedVar) => {
+          onVariableValueChanged({
+            name: changedVar?.name || def.name,
+            value: typeof changedVar?.getValue === 'function' ? changedVar.getValue() : changedVar?.value,
+            defaultValue: typeof changedVar?.getdefaultValue === 'function' ? changedVar.getdefaultValue() : def.defaultValue
+          });
+        };
+        varInst.addValueChangedCallback(handler);
+        perVarHandlers.push({ varInst, handler });
+      }
+    }
+  }
+
+  return () => {
+    if (onVariablesChanged && typeof clevertap.removeVariablesChangedCallback === 'function') {
+      clevertap.removeVariablesChangedCallback(onVariablesChanged);
+    }
+    if (onOneTimeVariablesChanged && typeof clevertap.removeOneTimeVariablesChangedCallback === 'function') {
+      clevertap.removeOneTimeVariablesChangedCallback(onOneTimeVariablesChanged);
+    }
+    for (const { varInst, handler } of perVarHandlers) {
+      if (typeof varInst.removeValueChangedCallback === 'function') {
+        varInst.removeValueChangedCallback(handler);
+      }
+    }
+  };
+}
+
+// Reads real live values from SDK Var instances, WZRK_PE localStorage, and getVariants()
+export function getCleverTapProductExperiencesSnapshot() {
+  const clevertap = getCleverTapInstance();
+  const valuesMap = {};
+  const variablesList = [];
+
+  let allRemoteVars = {};
+  let rawWzrkPe = null;
+  let variants = [];
+
+  if (typeof window !== 'undefined' && window.localStorage) {
+    rawWzrkPe = window.localStorage.getItem('WZRK_PE');
+  }
+
+  if (clevertap) {
+    if (typeof clevertap.getVariables === 'function') {
+      try {
+        allRemoteVars = clevertap.getVariables() || {};
+      } catch {
+        allRemoteVars = {};
+      }
+    }
+    if (typeof clevertap.getVariants === 'function') {
+      try {
+        const v = clevertap.getVariants();
+        variants = Array.isArray(v) ? v : [];
+      } catch {
+        variants = [];
+      }
+    }
+  }
+
+  for (const def of PE_VARIABLE_DEFINITIONS) {
+    const varInst = definedPeVarInstances[def.name];
+    const defaultValue = varInst && typeof varInst.getdefaultValue === 'function'
+      ? varInst.getdefaultValue()
+      : def.defaultValue;
+
+    let currentValue = varInst && typeof varInst.getValue === 'function'
+      ? varInst.getValue()
+      : defaultValue;
+
+    // Reflect cached WZRK_PE value if already stored by CleverTap SDK prior to fetchVariables completing
+    if (
+      allRemoteVars &&
+      Object.prototype.hasOwnProperty.call(allRemoteVars, def.name) &&
+      currentValue === defaultValue &&
+      allRemoteVars[def.name] !== defaultValue
+    ) {
+      currentValue = allRemoteVars[def.name];
+    }
+
+    const hasServerKey = Boolean(allRemoteVars && Object.prototype.hasOwnProperty.call(allRemoteVars, def.name));
+    const isOverridden = hasServerKey && currentValue !== defaultValue;
+
+    valuesMap[def.name] = currentValue;
+    variablesList.push({
+      ...def,
+      defaultValue,
+      value: currentValue,
+      hasServerKey,
+      isOverridden
+    });
+  }
+
+  return {
+    values: valuesMap,
+    variables: variablesList,
+    allRemoteVars,
+    variants,
+    rawWzrkPe,
+    sdkVersion: clevertap && typeof clevertap.getSDKVersion === 'function' ? clevertap.getSDKVersion() : null,
+    clevertapId: clevertap && typeof clevertap.getCleverTapID === 'function' ? clevertap.getCleverTapID() : null
+  };
+}
+
+// Syncs all defined variables to CleverTap Dashboard (requires logLevel === 4 and Test Profile)
+export function syncCleverTapVariables() {
+  const clevertap = getCleverTapInstance();
+  if (!clevertap || typeof clevertap.syncVariables !== 'function') {
+    return Promise.reject(new Error('clevertap.syncVariables is not available'));
+  }
+
+  defineCleverTapVariables();
+
+  // SDK strictly enforces logLevel === 4 inside syncVariables()
+  if (typeof clevertap.setLogLevel === 'function') {
+    clevertap.setLogLevel(4);
+  }
+  if (typeof window !== 'undefined') {
+    window.sessionStorage['WZRK_D'] = '';
+  }
+
+  return new Promise((resolve, reject) => {
+    try {
+      const maybePromise = clevertap.syncVariables(
+        (res) => {
+          resolve({
+            method: 'clevertap.syncVariables()',
+            success: true,
+            response: res || 'OK',
+            syncedCount: PE_VARIABLE_DEFINITIONS.length
+          });
+        },
+        (err) => {
+          const status = err?.status;
+          let hint = err?.message || 'Sync failed';
+          if (status === 401) {
+            hint = 'HTTP 401 — Current user is NOT marked as a Test Profile in CleverTap Dashboard (Segments > Find People > Mark as Test Profile).';
+          } else if (status === 400) {
+            hint = 'HTTP 400 — Invalid sync payload or an unpublished draft by another user exists in Remote Config (Publish or Discard it first).';
+          }
+          reject(new Error(hint));
+        }
+      );
+
+      // Guard against synchronous SDK rejections (e.g. missing token)
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch((err) => {
+          const status = err?.status;
+          if (status === 401) {
+            reject(new Error('HTTP 401 — Current user is NOT marked as a Test Profile in CleverTap Dashboard.'));
+          } else if (status === 400) {
+            reject(new Error('HTTP 400 — Invalid sync payload or existing draft conflict in CleverTap Dashboard.'));
+          } else {
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+      }
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+// Fetches live Remote Config variables & A/B test variants from CleverTap server (wzrk_fetch)
+export function fetchCleverTapVariables(onComplete) {
+  const clevertap = getCleverTapInstance();
+  if (!clevertap || typeof clevertap.fetchVariables !== 'function') {
+    return { method: 'clevertap.fetchVariables()', error: 'clevertap.fetchVariables is unavailable' };
+  }
+
+  defineCleverTapVariables();
+
+  clevertap.fetchVariables(() => {
+    const snapshot = getCleverTapProductExperiencesSnapshot();
+    if (typeof onComplete === 'function') {
+      onComplete(snapshot);
+    }
+  });
+
+  return {
+    method: 'clevertap.fetchVariables()',
+    status: 'REQUESTED'
+  };
 }
 
 

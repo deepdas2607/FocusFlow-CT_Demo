@@ -13,7 +13,9 @@ export default function DashboardView({
   nativeDisplayData = null,
   onNativeActionClick = () => {},
   activeNativeTopic = null,
-  onResetNativeFallback = () => {}
+  onResetNativeFallback = () => {},
+  peSnapshot = null,
+  onFetchPeVariables = () => {}
 }) {
   // Returns a time-appropriate greeting based on the user's current hour
   function getTimeOfDayGreeting() {
@@ -40,6 +42,18 @@ export default function DashboardView({
   };
 
   const kv = nativeDisplayData?.kv;
+  const peValues = peSnapshot?.values || {};
+  const heroTitle = peValues.hero_banner_title || 'Ready to enter deep work?';
+  const heroSubtitle =
+    peValues.hero_banner_subtitle ||
+    'Launch a timed Pomodoro session linked to one of your tasks and track your focus progress.';
+  const heroCtaText = peValues.hero_cta_text || 'Launch Focus Timer';
+  const heroBgColor = peValues.hero_banner_color || '#4f46e5';
+  const hasHeroRemoteOverride = (peSnapshot?.variables || []).some(
+    (v) =>
+      ['hero_banner_title', 'hero_banner_subtitle', 'hero_cta_text', 'hero_banner_color'].includes(v.name) &&
+      v.isOverridden
+  );
 
   return (
     <div className="space-y-8">
@@ -140,8 +154,40 @@ export default function DashboardView({
         </div>
       </div>
 
-      {/* 3. CleverTap Web Native Display Element / Personalized Hero Banner */}
-      {kv ? (
+      {/* 3. CleverTap Remote Config Hero Banner (always driven live by Product Experiences variables) */}
+      <div
+        className="rounded-2xl p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm relative overflow-hidden transition-colors duration-300"
+        style={{ backgroundColor: heroBgColor }}
+      >
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap mb-1">
+            <h2 className="text-xl font-bold">{heroTitle}</h2>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/20 text-white">
+              {hasHeroRemoteOverride ? 'Remote Config Live' : 'Remote Config Ready'}
+            </span>
+          </div>
+          <p className="text-white/90 text-sm mt-1">
+            {heroSubtitle}
+          </p>
+          <button
+            type="button"
+            onClick={() => onFetchPeVariables('manual')}
+            className="mt-2 text-[11px] font-mono text-white/80 hover:text-white underline cursor-pointer"
+          >
+            Fetch Remote Config
+          </button>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab('focus')}
+          className="bg-white text-slate-900 hover:bg-slate-50 font-semibold text-sm px-6 py-3 rounded-xl transition-colors shrink-0 cursor-pointer"
+        >
+          {heroCtaText} →
+        </button>
+      </div>
+
+      {/* 3b. CleverTap Web Native Display Banner (shown alongside when a Native Display campaign qualifies) */}
+      {kv && (
         <div className="rounded-2xl p-6 text-white shadow-md relative overflow-hidden bg-gradient-to-r from-purple-700 via-indigo-700 to-slate-900 border border-purple-500/30">
           <div className="flex items-center justify-between gap-2 mb-3">
             <span className="text-[10px] uppercase font-bold tracking-wider px-2.5 py-1 rounded-full bg-white/20 text-white backdrop-blur-xs flex items-center gap-1.5">
@@ -152,7 +198,7 @@ export default function DashboardView({
               onClick={onResetNativeFallback}
               className="text-[11px] text-white/70 hover:text-white underline cursor-pointer"
             >
-              Revert to default banner
+              Dismiss native banner
             </button>
           </div>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -179,27 +225,6 @@ export default function DashboardView({
               {kv.cta_text || kv.ctaText || kv.button_text || kv.buttonText || kv.ButtonText || 'Claim Offer →'}
             </button>
           </div>
-        </div>
-      ) : (
-        <div className="bg-indigo-600 rounded-2xl p-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm relative overflow-hidden">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 mb-1">
-              <h2 className="text-xl font-bold">Ready to enter deep work?</h2>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/60 text-indigo-100">
-                Default / Fallback
-              </span>
-            </div>
-            <p className="text-indigo-100 text-sm mt-1">
-              Launch a timed Pomodoro session linked to one of your tasks and track your focus progress.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('focus')}
-            className="bg-white text-indigo-600 hover:bg-indigo-50 font-semibold text-sm px-6 py-3 rounded-xl transition-colors shrink-0 cursor-pointer"
-          >
-            Launch Focus Timer →
-          </button>
         </div>
       )}
 
